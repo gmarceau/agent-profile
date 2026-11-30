@@ -1,0 +1,143 @@
+"""apply_profile with the real GhSkillEngine (conftest.real_gh): skills come
+from gh --from-local in a sandbox git repo."""
+
+import re
+
+import pytest
+from conftest import FIXTURE_REPO, project_files
+from plumbum import LocalPath
+
+from agent_profile.apply import apply_profile
+from agent_profile.engine import GhSkillEngine
+from agent_profile.errors import CLIError, ConfigError, SyncError
+from agent_profile.scope import Scope
+from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
+
+SKILLS = (".agents/skills/alpha", ".claude/skills/alpha")
+SKILL_FILES = [f"{d}/SKILL.md" for d in SKILLS]
+RULES = (".eca/rules/scope.md", ".eca/rules/tests.md")
+
+
+@pytest.fixture
+def home(tmp: LocalPath) -> LocalPath:
+    home = tmp / "home"
+    (home / "profiles").mkdir()
+    (home / "profiles" / "ambitious.profile").write(f"{FIXTURE_REPO}@alpha\n")
+    (home / "profiles" / "norules.profile").write(f"{FIXTURE_REPO}@alpha\n")
+    (home / "rules" / "ambitious").mkdir()
+    (home / "rules" / "ambitious" / "scope.md").write("# Scope\nGo big.\n")
+    (home / "rules" / "ambitious" / "tests.md").write("# Tests\nLots.\n")
+    (home / "rules" / "ambitious" / "notes.txt").write("not a rule\n")
+    return home
+
+
+@pytest.fixture
+def engine(real_gh: GhSkillEngine) -> GhSkillEngine:
+    return real_gh
+
+
+def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+    apply_profile(Scope.project(project), home, "ambitious", engine)
+    rules = project / ".eca" / "rules"
+    assert sorted(p.name for p in rules.list()) == ["scope.md", "tests.md"]
+    assert (rules / "scope.md").read() == "# Scope\nGo big.\n"
+
+
+def test_state_records_installed_skills_and_rules(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+) -> None:
+    activation = apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert activation is not None
+    returned = activation.state
+    assert load_state(Scope.project(project)) == returned
+    assert returned.installed == (*SKILLS, *RULES)
+    assert project_files(project) == sorted([*SKILL_FILES, *RULES, STATE_FILE])
+
+
+def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+    (project / ".eca" / "rules").mkdir()
+    (project / ".eca" / "rules" / "mine.md").write("mine\n")
+    activation = apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert activation is not None
+    state = activation.state
+    assert state.installed == (*SKILLS, *RULES)
+
+
+def test_missing_rules_dir_is_skipped_silently(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+) -> None:
+    activation = apply_profile(Scope.project(project), home, "norules", engine)
+    assert activation is not None
+    state = activation.state
+    assert state.installed == SKILLS
+    assert project_files(project) == sorted([*SKILL_FILES, STATE_FILE])
+
+
+def test_conflicting_rule_aborts_with_no_partial_copy(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+) -> None:
+    rules = project / ".eca" / "rules"
+    rules.mkdir()
+    (rules / "tests.md").write("mine\n")  # sorts after scope.md
+    with pytest.raises(SyncError) as excinfo:
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert ".eca/rules/tests.md" in str(excinfo.value)
+    assert not (rules / "scope.md").exists()
+    assert (rules / "tests.md").read() == "mine\n"
+    assert load_state(Scope.project(project)) is None
+    assert project_files(project) == [".eca/rules/tests.md"]
+
+
+def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+    apply_profile(Scope.project(project), home, "norules", engine)
+    activation = apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert activation is not None
+    state = activation.state
+    assert state.profile == "ambitious"
+    assert state.installed == (*SKILLS, *RULES)
+
+
+def test_same_set_returns_none_and_touches_nothing(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+) -> None:
+    save_state(Scope.project(project), ProfileState(profile="ambitious"))
+    assert apply_profile(Scope.project(project), home, "ambitious", engine) is None
+    assert not re.search(r"Installed", capfd.readouterr().out)
+    assert project_files(project) == [STATE_FILE]
+
+
+def test_invalid_profile_aborts_before_touching_project(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+) -> None:
+    (home / "profiles" / "ambitious.profile").write("not a source\n")
+    with pytest.raises(ConfigError):
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert project_files(project) == []
+
+
+def test_failure_mid_copy_still_records_what_was_copied(
+    home: LocalPath, project: LocalPath, engine: GhSkillEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_profile.apply as apply_mod
+
+    real_copy = apply_mod._copy_file
+    calls = []
+
+    def flaky_copy(src: LocalPath, dst: LocalPath) -> None:
+        calls.append(dst.name)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real_copy(src, dst)
+
+    monkeypatch.setattr(apply_mod, "_copy_file", flaky_copy)
+    with pytest.raises(CLIError) as excinfo:
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert "disk full" in str(excinfo.value)
+    assert "agent-profile off" in str(excinfo.value)
+    state = load_state(Scope.project(project))
+    assert state is not None
+    assert state.installed == (*SKILLS, ".eca/rules/scope.md")
+
+
+def test_sync_error_is_a_cli_error() -> None:
+    assert issubclass(SyncError, CLIError)

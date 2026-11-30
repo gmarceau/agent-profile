@@ -1,0 +1,41 @@
+[project]
+name = "agent-profile"
+version = "0.1.0"
+description = "Per-project switcher for agent skill/rule sets, on top of gh skill"
+readme = "README.md"
+authors = [
+    { name = "Guillaume Marceau", email = "gmarceau@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "plumbum>=2.0.2",
+    "pydantic>=2.14.4",
+]
+
+[project.scripts]
+agent-profile = "agent_profile:entry"
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+addopts = "-p no:cacheprovider -m 'not live'"
+testpaths = ["tests"]
+markers = ["live: hits the network through real gh; run manually with `task live`"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true

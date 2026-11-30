@@ -1,0 +1,117 @@
+import pytest
+from plumbum import LocalPath
+
+from agent_profile.errors import CLIError, ConfigError
+from agent_profile.profile import ProfileEntry, load_profile, parse_profile
+
+
+def _home(tmp: LocalPath, **profiles: str) -> LocalPath:
+    (tmp / "profiles").mkdir()
+    for name, text in profiles.items():
+        (tmp / "profiles" / f"{name}.profile").write(text)
+    return tmp
+
+
+def test_comments_and_blank_lines_are_ignored() -> None:
+    profile = parse_profile(
+        "demo",
+        "# heading comment\n"
+        "\n"
+        "   \n"
+        "owner/repo@one   # trailing comment\n"
+        "  # indented comment\n"
+        "other/repo@two\n",
+    )
+    assert profile.name == "demo"
+    assert [(e.line, e.source) for e in profile.entries] == [
+        (4, "owner/repo@one"),
+        (6, "other/repo@two"),
+    ]
+
+
+def test_hash_inside_a_source_is_not_a_comment() -> None:
+    # `owner/repo#dev` must not be read as a comment and silently dropped;
+    # agent-profile does not pass git refs through yet, so it is rejected.
+    with pytest.raises(ConfigError) as excinfo:
+        parse_profile("demo", "owner/repo@skill#dev\n")
+    assert "owner/repo@skill#dev" in str(excinfo.value)
+
+
+def test_entry_model() -> None:
+    (entry,) = parse_profile("demo", "my.org/repo_name@skill-1\n").entries
+    assert entry == ProfileEntry(line=1, repo="my.org/repo_name", skill="skill-1")
+    assert entry.source == "my.org/repo_name@skill-1"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "owner/repo",  # whole repo: skill name unknown, so collisions are uncheckable
+        "@facebook/verify",  # marketplace
+        "npm:@company/skills@1.1.2",  # npm
+        "https://github.com/org/repo",  # URL
+        "git@github.com:team/private-repo.git",
+        "just-a-name",
+        "./local/dir",
+        "/abs/dir",
+        "owner/repo/extra@skill",
+        "owner/repo@",
+        "owner/repo@a@b",
+        "owner/repo@skill#dev",  # git refs are not supported yet
+        "owner/repo#v1.2@skill-name",
+        "owner/repo@skill extra-token",
+    ],
+)
+def test_rejected_source_forms_name_line_and_expected_form(bad: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        parse_profile("demo", "# ok\nowner/repo@ok\n" + bad + "\n")
+    message = str(excinfo.value)
+    assert "line 3" in message
+    assert bad.split()[0] in message
+    assert "owner/repo@skill" in message
+
+
+def test_same_skill_twice_is_rejected() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        parse_profile("demo", "a/b@dup\nc/d@other\ne/f@dup\n")
+    message = str(excinfo.value)
+    assert "line 3" in message and "line 1" in message and "dup" in message
+
+
+def test_empty_profile_is_rejected() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        parse_profile("demo", "# only comments\n\n")
+    assert "no sources" in str(excinfo.value)
+
+
+def test_load_profile_reads_from_home(tmp: LocalPath) -> None:
+    home = _home(tmp, ambitious="owner/repo@one\nother/repo@two\n")
+    profile = load_profile(home, "ambitious")
+    assert [e.source for e in profile.entries] == ["owner/repo@one", "other/repo@two"]
+
+
+def test_unknown_set_lists_available_sets(tmp: LocalPath) -> None:
+    home = _home(tmp, conservative="a/b@x\n", ambitious="c/d@y\n")
+    with pytest.raises(ConfigError) as excinfo:
+        load_profile(home, "wild")
+    message = str(excinfo.value)
+    assert "wild" in message
+    assert "ambitious, conservative" in message
+
+
+def test_unknown_set_with_no_profiles_at_all(tmp: LocalPath) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        load_profile(tmp, "wild")
+    assert "no profile sets in" in str(excinfo.value)
+    assert "<set>.profile" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", "", ".hidden", "Has Space"])
+def test_set_names_cannot_escape_profiles_dir(tmp: LocalPath, name: str) -> None:
+    _home(tmp, ok="a/b@x\n")
+    with pytest.raises(ConfigError):
+        load_profile(tmp, name)
+
+
+def test_config_error_is_a_cli_error() -> None:
+    assert issubclass(ConfigError, CLIError)

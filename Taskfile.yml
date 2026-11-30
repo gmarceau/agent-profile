@@ -1,0 +1,23 @@
+version: "3"
+
+tasks:
+  test:
+    desc: Run the test suite
+    cmds:
+      - uv run pytest
+
+  live:
+    desc: Smoke test against real gh + GitHub (network)
+    cmds:
+      - uv run pytest -m live
+
+  typecheck:
+    desc: mypy --strict over src and tests
+    cmds:
+      - uv run mypy
+
+  check:
+    desc: Everything that must be green before handing off
+    cmds:
+      - task: test
+      - task: typecheck
