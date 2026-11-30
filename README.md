@@ -297,3 +297,7 @@ task live    # smoke test against the real gh and GitHub (needs network)
 
 Work on this tool is tracked in beads under `dotfiles-cvq` (v0),
 `dotfiles-gv1` (multi-agent skills) and `dotfiles-83w` (moving to gh skill).
+
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE).

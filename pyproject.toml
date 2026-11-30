@@ -3,6 +3,7 @@ name = "agent-profile"
 version = "0.1.0"
 description = "Per-project switcher for agent skill/rule sets, on top of gh skill"
 readme = "README.md"
+license = "GPL-3.0-or-later"
 authors = [
     { name = "Guillaume Marceau", email = "gmarceau@gmail.com" }
 ]
