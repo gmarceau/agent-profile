@@ -285,6 +285,12 @@ against gh 2.102:
   latest tagged release, or from the default branch's HEAD if there is none.
 - **It prompts when it can.** `agent-profile` closes stdin on every call so
   `gh` never stops to ask a question.
+- **The boilerplate is filtered out.** gh prints the same injection banner,
+  file tree and `Using ref` lines on every install — twice per skill here.
+  agent-profile merges each call's streams `2>&1` and pipes them through a
+  `sed` filter, so that boilerplate never shows; the verdict line for each
+  install, gh's errors, and anything new gh says still show the moment gh
+  prints them.
 
 ## Development
 

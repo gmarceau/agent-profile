@@ -8,11 +8,12 @@ lists everything installed, even after a failure; `off` relies on that.
 
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from plumbum import LocalPath
 
-from agent_profile.engine import SKILL_ROOTS, SkillsEngine
+from agent_profile.engine import SKILL_ROOTS
 from agent_profile.errors import CLIError, EngineError, SyncError
 from agent_profile.profile import Profile, load_profile
 from agent_profile.scope import Scope
@@ -90,15 +91,19 @@ def _check_no_conflicts(
 
 
 def _install_skills(
-    scope: Scope, profile: Profile, engine: SkillsEngine, installed: list[str]
+    scope: Scope,
+    profile: Profile,
+    install: Callable[[str, str, Scope], str],
+    installed: list[str],
 ) -> None:
-    """Install the set's entries with `engine`, appending the relative path of
-    every directory that exists after each install to `installed` — also
-    after a failure, so the state file the caller saves lists them for `off`."""
+    """Install the set's entries with `gh skill install`, appending the relative
+    path of every directory that exists after each install to `installed` —
+    also after a failure, so the state file the caller saves lists them for
+    `off`."""
     for entry in profile.entries:
         copies = [scope.root.join(*parts, entry.skill) for parts in SKILL_ROOTS]
         try:
-            engine.install(entry.repo, entry.skill, scope)
+            install(entry.repo, entry.skill, scope)
         except EngineError as e:
             raise SyncError(
                 f"installing {entry.source!r} (line {entry.line}) failed: {e}\n"
@@ -123,7 +128,7 @@ def _install_rules(
 
 
 def apply_profile(
-    scope: Scope, home: LocalPath, name: str, engine: SkillsEngine
+    scope: Scope, home: LocalPath, name: str, install: Callable[[str, str, Scope], str]
 ) -> Activation | None:
     """Activate set `name`, first switching off any other active set.
 
@@ -141,7 +146,7 @@ def apply_profile(
 
     installed: list[str] = []
     try:
-        _install_skills(scope, profile, engine, installed)
+        _install_skills(scope, profile, install, installed)
         _install_rules(scope, targets, installed)
     except OSError as e:
         raise CLIError(

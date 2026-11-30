@@ -1,10 +1,10 @@
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from plumbum import LocalPath, cli, local
 
 from agent_profile.apply import apply_profile, revert_profile
-from agent_profile.engine import GhSkillEngine, SkillsEngine
+from agent_profile.engine import install
 from agent_profile.errors import CLIError
 from agent_profile.profile import default_home
 from agent_profile.scope import Scope, project_root
@@ -21,8 +21,9 @@ class AgentProfile(cli.Application):
     PROGNAME = "agent-profile"
     VERSION = "0.1.0"
 
-    engine: SkillsEngine = GhSkillEngine()
-    """Class attribute so tests can swap in a fake."""
+    engine: Callable[[str, str, Scope], str] = staticmethod(install)
+    """Class attribute so tests can swap in a fake; staticmethod keeps the
+    plain function (plumbum Applications bind function attributes as methods)."""
 
     _project: LocalPath | None = None
 

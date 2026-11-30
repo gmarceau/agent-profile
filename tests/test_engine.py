@@ -1,26 +1,28 @@
 import os
 import re
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from conftest import FIXTURE_DIR, FIXTURE_REPO, project_files
-from plumbum import LocalPath, local
+from plumbum import ERROUT, TEE, LocalPath, local
+from plumbum.commands.processes import ProcessExecutionError
 
 from agent_profile.engine import (
     AGENT_TARGETS,
     SKILL_ROOTS,
-    GhSkillEngine,
-    SkillsEngine,
-    plumbum_runner,
+    commands,
+    install,
+    noise_filter,
+    pipeline,
 )
 from agent_profile.scope import Scope
 from agent_profile.errors import EngineError
 
 
 def test_targets_agents_through_their_own_dirs() -> None:
-    # universal -> .agents/skills (ECA, Codex, OpenCode); claude-code -> .claude/skills.
+    # universal -> .agents/skills (ECA, Codex and OpenCode); claude-code -> .claude/skills.
     assert dict(AGENT_TARGETS) == {
         "universal": (".agents", "skills"),
         "claude-code": (".claude", "skills"),
@@ -30,63 +32,92 @@ def test_targets_agents_through_their_own_dirs() -> None:
 
 def test_commands_are_one_gh_install_per_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()  # drop conftest's --from-local routing
-    assert GhSkillEngine().commands(
-        "anthropics/skills", "skill-creator", Scope.project(local.cwd.getpath())
-    ) == [
+    assert commands("anthropics/skills", "skill-creator", Scope.project(local.cwd.getpath())) == [
         ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--agent", "universal"],
         ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--agent", "claude-code"],
     ]
 
 
-class FakeRunner:
-    """Records each call and creates the skill dir gh would have created."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[list[str], LocalPath, dict[str, str]]] = []
-
-    def __call__(self, argv: Sequence[str], cwd: LocalPath, env: Mapping[str, str]) -> None:
-        self.calls.append((list(argv), cwd, dict(env)))
-        agent = argv[argv.index("--agent") + 1]
-        cwd.join(*AGENT_TARGETS[agent], argv[4]).mkdir()
+# --- the pipeline: gh < /dev/null, 2>&1 into a noise-dropping sed, & TEE ------
 
 
-def test_home_scope_adds_scope_user_and_runs_gh_with_home(
-    tmp: LocalPath, monkeypatch: pytest.MonkeyPatch
+def test_noise_filter_drops_gh_boilerplate_and_keeps_the_rest() -> None:
+    # Everything gh skill install prints around the install goes; the verdict
+    # line - and anything not in GH_NOISY, like an error - stays.
+    sample = "\n".join(
+        [
+            "Using ref main (e4bb5d96)",
+            "Note: found 1 skill(s) at the repository root",
+            "! Skills are not verified by GitHub and may contain prompt injections, "
+            "hidden instructions, or malicious scripts. Always review skill contents before use.",
+            "  skill-creator/",
+            "  ├── SKILL.md",
+            "  │   ├── agents",
+            "      ├── __init__.py",
+            "  └── scripts/",
+            "! Skills may contain prompt injections or malicious scripts.",
+            "  Review installed content before use:",
+            "    gh skill preview anthropics/skills skill-creator@e4bb5",
+            "",
+            "✓ Installed skill-creator (from anthropics/skills@main) in .agents/skills",
+        ]
+    ) + "\n"
+    assert ((local["cat"] << sample) | noise_filter())() == (
+        "✓ Installed skill-creator (from anthropics/skills@main) in .agents/skills\n"
+    )
+
+
+def test_pipeline_merges_streams_drops_noise_and_maps_a_failed_gh(
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.undo()  # drop conftest's --from-local routing
-    runner = FakeRunner()
-    assert GhSkillEngine(runner).install("o/r", "alpha", Scope.home({"HOME": str(tmp)})) == "alpha"
-    assert runner.calls == [
-        (["gh", "skill", "install", "o/r", "alpha", "--agent", agent, "--scope", "user"],
-         tmp, {"HOME": str(tmp)})
-        for agent in ("universal", "claude-code")
-    ]
+    # gh's stdout verdict and stderr banner flow through one pipe; the
+    # boilerplate is dropped; a failed gh raises with its exit code (and TEE
+    # prints whatever survives live on the terminal, so it cannot recur in
+    # an EngineError).
+    call = (
+        (
+            local["sh"][
+                "-c", "echo 'Using ref main' >&2; echo 'Installed alpha in .agents/skills'; exit 3"
+            ]
+            >= ERROUT
+        )
+        | noise_filter()
+    )
+    with pytest.raises(ProcessExecutionError) as excinfo:
+        call & TEE
+    assert excinfo.value.retcode == 3
+    captured = capfd.readouterr()
+    assert captured.out == "Installed alpha in .agents/skills\n"
+    assert captured.err == ""
 
 
-def test_project_scope_argv_and_env_are_unchanged(
-    tmp: LocalPath, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.undo()  # drop conftest's --from-local routing
-    runner = FakeRunner()
-    GhSkillEngine(runner).install("o/r", "alpha", Scope.project(tmp))
-    assert runner.calls == [
-        (["gh", "skill", "install", "o/r", "alpha", "--agent", agent], tmp, {})
-        for agent in ("universal", "claude-code")
-    ]
-
-
-def test_engine_satisfies_protocol() -> None:
-    engine: SkillsEngine = GhSkillEngine()
-    assert engine is not None
+def test_pipeline_runs_gh_in_the_scope_root_and_with_its_env(tmp: LocalPath) -> None:
+    # A stand-in gh records where it ran and what HOME it saw.
+    fake = tmp / "gh"
+    fake.write(f"#!/bin/sh\npwd > {tmp}/cwd.txt\necho $HOME > {tmp}/home.txt\nexit 0\n")
+    fake.chmod(0o755)
+    argv0 = str(fake)
+    _retcode, _stdout, _stderr = pipeline(
+        [argv0, "skill", "install", "o/r", "alpha", "--agent", "universal"],
+        Scope.project(tmp),
+    ) & TEE
+    assert (tmp / "cwd.txt").read_text().strip() == str(tmp)
+    (tmp / "home").mkdir()  # Popen needs the cwd to exist
+    _retcode, _stdout, _stderr = pipeline(
+        [argv0, "skill", "install", "o/r", "alpha", "--agent", "universal", "--scope", "user"],
+        Scope.home({"HOME": str(tmp / "home")}),
+    ) & TEE
+    assert (tmp / "cwd.txt").read_text().strip() == str(tmp / "home")
+    assert (tmp / "home.txt").read_text().strip() == str(tmp / "home")
 
 
 # --- install through real gh (conftest.real_gh: fixture dir, --from-local) ---
 
 
 def test_install_puts_the_skill_in_both_roots(
-    real_gh: GhSkillEngine, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    real_gh: Callable[[str, str, Scope], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    assert real_gh.install(FIXTURE_REPO, "alpha", Scope.project(project)) == "alpha"
+    assert real_gh(FIXTURE_REPO, "alpha", Scope.project(project)) == "alpha"
     out = capfd.readouterr().out
     assert re.findall(r"(?m)^Installed alpha \(from (.*)\) in (\S+)$", out) == [
         (str(FIXTURE_DIR), ".agents/skills"),
@@ -102,45 +133,35 @@ def test_install_puts_the_skill_in_both_roots(
 
 
 def test_unknown_skill_fails_on_the_first_agent_and_names_the_source(
-    real_gh: GhSkillEngine, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    real_gh: Callable[[str, str, Scope], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(EngineError) as excinfo:
-        real_gh.install(FIXTURE_REPO, "typo", Scope.project(project))
+        real_gh(FIXTURE_REPO, "typo", Scope.project(project))
     assert re.fullmatch(
         rf"{FIXTURE_REPO}@typo: gh skill install {re.escape(str(FIXTURE_DIR))} typo "
         r"--from-local --agent universal failed with exit code 1",
         str(excinfo.value),
     )
+    # gh's own error text reached the terminal through the pipeline; agent-
+    # profile's error line (printed to stderr) adds just the source and exit.
     captured = capfd.readouterr()
     assert re.search(r'skill "typo" not found in local directory', captured.out + captured.err)
     assert not re.search(r"claude-code|\.claude/skills", captured.out + captured.err)
     assert project_files(project) == []
 
 
-def test_runner_maps_a_non_zero_exit_to_engine_error(tmp: LocalPath) -> None:
-    with pytest.raises(EngineError) as excinfo:
-        plumbum_runner(["false"], tmp, {})
-    assert str(excinfo.value) == "false failed with exit code 1"
-
-
-def test_runner_maps_a_missing_command_to_engine_error(tmp: LocalPath) -> None:
-    with pytest.raises(EngineError) as excinfo:
-        plumbum_runner(["no-such-command-agent-profile"], tmp, {})
-    assert str(excinfo.value) == "no-such-command-agent-profile not found on PATH"
-
-
 def test_missing_gh_is_an_engine_error_with_install_hint(tmp: LocalPath) -> None:
-    # Real runner, PATH without gh: must be EngineError (exit 2), not a traceback.
+    # Real engine, PATH stripped of gh: must be EngineError (exit 2), not a traceback.
     with local.env(PATH=str(tmp)):
         with pytest.raises(EngineError) as excinfo:
-            GhSkillEngine().install(FIXTURE_REPO, "skill", Scope.project(tmp))
+            install(FIXTURE_REPO, "skill", Scope.project(tmp))
     assert str(excinfo.value) == (
         f"{FIXTURE_REPO}@skill: gh not found on PATH; "
         "install the GitHub CLI (a version with `gh skill`)"
     )
 
 
-# --- plumbum_runner ----------------------------------------------------------
+# --- stdin discipline --------------------------------------------------------
 
 
 @pytest.fixture
@@ -160,12 +181,19 @@ def open_stdin() -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("open_stdin")
-def test_runner_closes_stdin(tmp: LocalPath) -> None:
-    # `gh skill install` prompts when stdin is open; the runner must not let it.
+def test_pipeline_closes_stdin(tmp: LocalPath) -> None:
+    # `gh skill install` prompts whenever it can read stdin; the pipeline
+    # gives gh /dev/null instead.
+    fake = tmp / "gh"
+    fake.write("#!/bin/sh\ncat\n")
+    fake.chmod(0o755)
     done = threading.Event()
 
     def run() -> None:
-        plumbum_runner(["cat"], tmp, {})
+        _retcode, _stdout, _stderr = pipeline(
+            [str(fake), "skill", "install", "o/r", "alpha", "--agent", "universal"],
+            Scope.project(tmp),
+        ) & TEE
         done.set()
 
     threading.Thread(target=run, daemon=True).start()

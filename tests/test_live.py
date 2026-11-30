@@ -1,10 +1,12 @@
 """Real network + gh smoke tests. Deselected by default; run with `task live`."""
 
+import re
+
 import pytest
 from plumbum import LocalPath, local
 
 from agent_profile import main
-from agent_profile.engine import GhSkillEngine
+from agent_profile.engine import SKILL_ROOTS, install
 from agent_profile.scope import Scope
 from agent_profile.errors import EngineError
 
@@ -18,19 +20,30 @@ def repo(tmp: LocalPath) -> LocalPath:
     return tmp
 
 
-def test_real_install_of_one_small_skill(repo: LocalPath) -> None:
-    scope = Scope.project(repo)
-    assert GhSkillEngine().install("anthropics/skills", "skill-creator", scope) == "skill-creator"
+def test_real_install_of_one_small_skill(
+    repo: LocalPath, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert install("anthropics/skills", "skill-creator", Scope.project(repo)) == "skill-creator"
+    captured = capfd.readouterr()
+    # One verdict per call on the filtered, merged out; gh's boilerplate is
+    # dropped outright, so nothing repeats and stderr stays silent.
+    verdicts = [line for line in captured.out.splitlines() if "Installed skill-creator" in line]
+    assert len(verdicts) == len(SKILL_ROOTS)
+    assert ".agents/skills" in verdicts[0] and ".claude/skills" in verdicts[1]
+    assert not re.search(r"Using ref|not verified|Note: found|gh skill preview", captured.out)
+    assert not captured.err
     assert (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").is_file()
     assert (repo / ".claude" / "skills" / "skill-creator" / "SKILL.md").is_file()
 
 
 def test_unknown_skill_is_an_engine_error(repo: LocalPath) -> None:
     with pytest.raises(EngineError):
-        GhSkillEngine().install("anthropics/skills", "no-such-skill-xyz", Scope.project(repo))
+        install("anthropics/skills", "no-such-skill-xyz", Scope.project(repo))
 
 
-def test_global_activate_and_off_with_a_fake_home(tmp: LocalPath) -> None:
+def test_global_activate_and_off_with_a_fake_home(
+    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+) -> None:
     """-g end to end against GitHub: gh's login lives under HOME, so the fake
     HOME gets the real token through GH_TOKEN."""
     token = local["gh"]("auth", "token").strip()
@@ -42,11 +55,22 @@ def test_global_activate_and_off_with_a_fake_home(tmp: LocalPath) -> None:
     with local.env(HOME=str(fake), GH_TOKEN=token):
         local.env.pop("XDG_CONFIG_HOME", "")
         assert main(["agent-profile", "--home", str(ap_home), "-g", "one"]) == 0
+        # gh's verdicts flow through as they are printed; the filtered stdout
+        # carries them plus the summary, and its stderr stays silent.
+        captured = capfd.readouterr()
+        assert captured.out.endswith(
+            f"activated profile one in {fake}\n"
+            "installed:\n  .agents/skills/skill-creator\n  .claude/skills/skill-creator\n"
+        )
+        assert len(captured.out.splitlines()) <= 8  # 2 gh verdicts + 4 summary lines
+        assert not re.search(r"Using ref|not verified|gh skill preview", captured.out)
+        assert not captured.err
         for root in (".agents", ".claude"):
             assert (fake / root / "skills" / "skill-creator" / "SKILL.md").is_file()
         assert (fake / ".config" / "agent-profile" / "state.json").is_file()
 
         assert main(["agent-profile", "-g", "off"]) == 0
+        assert capfd.readouterr().out == f"removed profile one from {fake}\n"
     for root in (".agents", ".claude"):
         assert not (fake / root / "skills" / "skill-creator").exists()
     assert not (fake / ".config" / "agent-profile" / "state.json").exists()

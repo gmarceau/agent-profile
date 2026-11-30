@@ -11,7 +11,7 @@ from plumbum import LocalPath, local
 
 from agent_profile import main
 from agent_profile.cli import AgentProfile
-from agent_profile.engine import GhSkillEngine
+from agent_profile.engine import install
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
 
@@ -113,9 +113,9 @@ def test_bare_invocation_in_home_scope(
 # --- activation through real gh ----------------------------------------------
 
 
-def test_cli_defaults_to_the_gh_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_defaults_to_the_installed_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()  # drop conftest's engine swaps
-    assert type(AgentProfile.engine) is GhSkillEngine
+    assert AgentProfile.engine is install
 
 
 def test_activate_installs_each_skill_for_both_agents(
@@ -212,6 +212,8 @@ def test_bad_skill_name_exits_2_and_off_cleans_up(
     home = _home_with(tmp, "demo", "alpha no-such-skill beta")
     assert run(project, "--home", str(home), "demo") == 2
     captured = capfd.readouterr()
+    # gh's own error text is on stderr through the pipeline; agent-profile's
+    # error line adds the source, exit code and the off-clean-up hint.
     assert re.search(r'skill "no-such-skill" not found in local directory', captured.out + captured.err)
     assert re.search(
         rf"agent-profile: installing '{FIXTURE_REPO}@no-such-skill' \(line 2\) failed: "

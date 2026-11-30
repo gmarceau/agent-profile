@@ -1,10 +1,10 @@
 """Seam around `gh skill install`, so tests never hit gh or the network."""
 
-import subprocess
-from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Protocol
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
-from plumbum import LocalPath, local
+from plumbum import ERROUT, TEE, local
+from plumbum.commands import BaseCommand
 from plumbum.commands.processes import CommandNotFound, ProcessExecutionError
 
 from agent_profile.errors import EngineError
@@ -12,27 +12,22 @@ from agent_profile.errors import EngineError
 if TYPE_CHECKING:
     from agent_profile.scope import Scope
 
-Runner = Callable[[Sequence[str], LocalPath, Mapping[str, str]], None]
-
-
-class SkillsEngine(Protocol):
-    def install(self, repo: str, skill: str, scope: "Scope") -> str:
-        """Install `skill` from GitHub `repo` into `scope`; return its dir name."""
-        ...
-
-
-def plumbum_runner(argv: Sequence[str], cwd: LocalPath, env: Mapping[str, str]) -> None:
-    """Run with stdout/stderr on the terminal so the user sees the tool's output,
-    but stdin closed: `gh skill install` prompts when it can read stdin."""
-    try:
-        cmd = local[argv[0]][tuple(argv[1:])].with_cwd(cwd).with_env(**env)
-    except CommandNotFound as e:
-        raise EngineError(f"{argv[0]} not found on PATH") from e
-    try:
-        cmd(stdin=subprocess.DEVNULL, stdout=None, stderr=None)
-    except ProcessExecutionError as e:
-        raise EngineError(f"{' '.join(argv)} failed with exit code {e.retcode}") from e
-
+GH_NOISY: tuple[str, ...] = (
+    # The boilerplate gh skill install prints on every one of the two calls it
+    # gets per skill (live-verified against gh 2.102 on 2026-11-30). Filtering
+    # these out keeps the activation to the per-install verdict lines (stdout
+    # only) and whatever gh says for the first time - errors, upgrade notices.
+    r"^Using ref ",
+    r"^Note: found ",
+    r"^! Skills are not verified by GitHub",
+    r"^! Skills may contain prompt injections",
+    r"^  Review installed content before use:",
+    r"^    gh skill preview ",
+    r"new release of gh",  # gh's own upgrade notice
+    r"^[ \t]*[│├└]",  # file-tree lines, box-drawing glyph at any indent
+    r"^  [^ /]+/$",  # the file-tree root line, `  <skill>/`
+    r"^$",  # the blank separators around the banner and the tree
+)
 
 AGENT_TARGETS: Mapping[str, tuple[str, str]] = {
     # `gh skill install --agent` value -> project skill dir it installs into.
@@ -43,42 +38,65 @@ AGENT_TARGETS: Mapping[str, tuple[str, str]] = {
 SKILL_ROOTS: tuple[tuple[str, str], ...] = tuple(AGENT_TARGETS.values())
 
 
-class GhSkillEngine:
-    """Installs through `gh skill install` (preview), one call per agent in
-    AGENT_TARGETS. Project scope runs in the project (gh installs at the
-    enclosing git repo's root); home scope passes --scope user and HOME set to
-    the scope root, so gh installs exactly where the scope says."""
+def noise_filter() -> BaseCommand:
+    """`sed` dropping every line matching GH_NOISY; it is the stage gh's output
+    pipes into. It always exits 0, so unlike `grep -v` (exit code 1 when it
+    drops every line) it cannot poison the pipeline's retcode verification,
+    which checks every stage."""
+    scripts = [f"/{p.replace('/', chr(92) + '/')}/d" for p in GH_NOISY]
+    return local["sed"]["-E", *[arg for script in scripts for arg in ("-e", script)]]
 
-    def __init__(self, runner: Runner = plumbum_runner) -> None:
-        self.runner = runner
 
-    def commands(self, repo: str, skill: str, scope: "Scope") -> list[list[str]]:
-        # gh's default scope is project, so it is only spelled out for user.
-        extra = ["--scope", "user"] if scope.gh_scope == "user" else []
-        return [
-            ["gh", "skill", "install", repo, skill, "--agent", agent, *extra]
-            for agent in AGENT_TARGETS
-        ]
+def commands(repo: str, skill: str, scope: "Scope") -> list[list[str]]:
+    """One `gh skill install` argv per agent root; see install."""
+    # gh's default scope is project, so it is only spelled out for user.
+    extra = ["--scope", "user"] if scope.gh_scope == "user" else []
+    return [
+        ["gh", "skill", "install", repo, skill, "--agent", agent, *extra]
+        for agent in AGENT_TARGETS
+    ]
 
-    def install(self, repo: str, skill: str, scope: "Scope") -> str:
-        cwd = scope.root
-        env = {"HOME": str(scope.root)} if scope.gh_scope == "user" else {}
-        for argv in self.commands(repo, skill, scope):
-            try:
-                self.runner(argv, cwd, env)
-            except EngineError as e:
-                hint = (
-                    "; install the GitHub CLI (a version with `gh skill`)"
-                    if isinstance(e.__cause__, CommandNotFound)
-                    else ""
-                )
-                raise EngineError(f"{repo}@{skill}: {e}{hint}") from e
-        missing = [
-            "/".join(parts) for parts in SKILL_ROOTS if not cwd.join(*parts, skill).exists()
-        ]
-        if missing:
+
+def pipeline(argv: Sequence[str], scope: "Scope") -> BaseCommand:
+    """One install call as a plumbum pipeline; see install."""
+    extra_env = {"HOME": str(scope.root)} if scope.gh_scope == "user" else {}
+    gh = local[argv[0]].with_cwd(scope.root).with_env(**extra_env)[tuple(argv[1:])]
+    return ((gh < "/dev/null") >= ERROUT) | noise_filter()
+
+
+def install(repo: str, skill: str, scope: "Scope") -> str:
+    """Install `skill` from GitHub `repo` into `scope`; return its dir name.
+
+    Runs `gh skill install` once per agent in AGENT_TARGETS. Project scope runs
+    in the project (gh installs at the enclosing git repo's root); home scope
+    passes --scope user and HOME set to the scope root, so gh installs exactly
+    where the scope says.
+
+    Each call is one plumbum pipeline: gh reads /dev/null (`gh skill install`
+    prompts whenever it can read stdin), its two streams merge with `2>&1` and
+    pipe into noise_filter(), so the boilerplate never reaches the terminal
+    while verdicts, errors and anything new gh says flow through the moment
+    gh prints them. `& TEE` keeps that output live while handing back the
+    retcode; plumbum verifies every pipeline stage, which in practice means it
+    raises as soon as gh fails (sed cannot fail: it always exits 0)."""
+    for argv in commands(repo, skill, scope):
+        try:
+            _retcode, _stdout, _stderr = pipeline(argv, scope) & TEE
+        except ProcessExecutionError as e:
             raise EngineError(
-                f"{repo}@{skill} did not install {skill} into {', '.join(missing)} "
-                "(see output above)"
-            )
-        return skill
+                f"{repo}@{skill}: {' '.join(argv)} failed with exit code {e.retcode}"
+            ) from e
+        except CommandNotFound as e:
+            raise EngineError(
+                f"{repo}@{skill}: {argv[0]} not found on PATH; "
+                "install the GitHub CLI (a version with `gh skill`)"
+            ) from e
+    missing = [
+        "/".join(parts) for parts in SKILL_ROOTS if not scope.root.join(*parts, skill).exists()
+    ]
+    if missing:
+        raise EngineError(
+            f"{repo}@{skill} did not install {skill} into {', '.join(missing)} "
+            "(gh exited 0)"
+        )
+    return skill

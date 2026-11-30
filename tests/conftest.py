@@ -1,11 +1,12 @@
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from plumbum import LocalPath, local
 
-from agent_profile.cli import AgentProfile
-from agent_profile.engine import GhSkillEngine
+from agent_profile import engine as engine_module
+from agent_profile.engine import install
 from agent_profile.scope import Scope
 
 FIXTURE_REPO = "fixture/skills"
@@ -41,28 +42,27 @@ def project_files(project: LocalPath) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
-def real_gh(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> GhSkillEngine:
-    """Sandbox for every non-live test: the CLI runs the real GhSkillEngine and
-    real `gh skill install`, with FIXTURE_REPO served from FIXTURE_DIR via
-    --from-local (offline, fast). Any other repo fails the test instead of
-    reaching the network. Live tests get the untouched engine."""
+def real_gh(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[str, str, Scope], str]:
+    """Sandbox for every non-live test: the CLI runs the real `install`, with
+    FIXTURE_REPO served from FIXTURE_DIR via --from-local (offline, fast). Any
+    other repo fails the test instead of reaching the network. Live tests get
+    the untouched engine."""
     if request.node.get_closest_marker("live"):
-        return GhSkillEngine()
+        return install
 
     real_home = os.path.expanduser("~")
 
-    def commands(self: GhSkillEngine, repo: str, skill: str, scope: Scope) -> list[list[str]]:
+    def routed_commands(repo: str, skill: str, scope: Scope) -> list[list[str]]:
         assert repo == FIXTURE_REPO, f"sandboxed tests may only use {FIXTURE_REPO}, got {repo}"
         # Home scope must use a fake HOME (the engine hands gh HOME=scope.root).
         assert str(scope.root) != real_home, "sandboxed tests must not install into the real ~"
         return [
             [*argv[:3], str(FIXTURE_DIR), skill, "--from-local", *argv[5:]]
-            for argv in real_commands(self, repo, skill, scope)
+            for argv in real_commands(repo, skill, scope)
         ]
 
-    real_commands = GhSkillEngine.commands
-
-    monkeypatch.setattr(GhSkillEngine, "commands", commands)
-    engine = GhSkillEngine()
-    monkeypatch.setattr(AgentProfile, "engine", engine)
-    return engine
+    real_commands = engine_module.commands
+    monkeypatch.setattr(engine_module, "commands", routed_commands)
+    return install

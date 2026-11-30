@@ -1,14 +1,14 @@
-"""apply_profile with the real GhSkillEngine (conftest.real_gh): skills come
+"""apply_profile with the real install function (conftest.real_gh): skills come
 from gh --from-local in a sandbox git repo."""
 
 import re
+from collections.abc import Callable
 
 import pytest
 from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
 from agent_profile.apply import apply_profile
-from agent_profile.engine import GhSkillEngine
 from agent_profile.errors import CLIError, ConfigError, SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
@@ -32,11 +32,11 @@ def home(tmp: LocalPath) -> LocalPath:
 
 
 @pytest.fixture
-def engine(real_gh: GhSkillEngine) -> GhSkillEngine:
+def engine(real_gh: Callable[[str, str, Scope], str]) -> Callable[[str, str, Scope], str]:
     return real_gh
 
 
-def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
     apply_profile(Scope.project(project), home, "ambitious", engine)
     rules = project / ".eca" / "rules"
     assert sorted(p.name for p in rules.list()) == ["scope.md", "tests.md"]
@@ -44,7 +44,7 @@ def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine
 
 
 def test_state_records_installed_skills_and_rules(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
     assert activation is not None
@@ -54,7 +54,7 @@ def test_state_records_installed_skills_and_rules(
     assert project_files(project) == sorted([*SKILL_FILES, *RULES, STATE_FILE])
 
 
-def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
     (project / ".eca" / "rules").mkdir()
     (project / ".eca" / "rules" / "mine.md").write("mine\n")
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
@@ -64,7 +64,7 @@ def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: Gh
 
 
 def test_missing_rules_dir_is_skipped_silently(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "norules", engine)
     assert activation is not None
@@ -74,7 +74,7 @@ def test_missing_rules_dir_is_skipped_silently(
 
 
 def test_conflicting_rule_aborts_with_no_partial_copy(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     rules = project / ".eca" / "rules"
     rules.mkdir()
@@ -88,7 +88,7 @@ def test_conflicting_rule_aborts_with_no_partial_copy(
     assert project_files(project) == [".eca/rules/tests.md"]
 
 
-def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: GhSkillEngine) -> None:
+def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
     apply_profile(Scope.project(project), home, "norules", engine)
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
     assert activation is not None
@@ -98,16 +98,16 @@ def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, 
 
 
 def test_same_set_returns_none_and_touches_nothing(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     save_state(Scope.project(project), ProfileState(profile="ambitious"))
     assert apply_profile(Scope.project(project), home, "ambitious", engine) is None
-    assert not re.search(r"Installed", capfd.readouterr().out)
+    assert capfd.readouterr().out == ""
     assert project_files(project) == [STATE_FILE]
 
 
 def test_invalid_profile_aborts_before_touching_project(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     (home / "profiles" / "ambitious.profile").write("not a source\n")
     with pytest.raises(ConfigError):
@@ -116,7 +116,7 @@ def test_invalid_profile_aborts_before_touching_project(
 
 
 def test_failure_mid_copy_still_records_what_was_copied(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, monkeypatch: pytest.MonkeyPatch
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import agent_profile.apply as apply_mod
 

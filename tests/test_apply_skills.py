@@ -2,13 +2,13 @@
 (conftest.real_gh) in a sandbox git repo."""
 
 import re
+from collections.abc import Callable
 
 import pytest
 from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
 from agent_profile.apply import apply_profile
-from agent_profile.engine import GhSkillEngine
 from agent_profile.errors import SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state
@@ -37,12 +37,12 @@ def home(tmp: LocalPath) -> LocalPath:
 
 
 @pytest.fixture
-def engine(real_gh: GhSkillEngine) -> GhSkillEngine:
+def engine(real_gh: Callable[[str, str, Scope], str]) -> Callable[[str, str, Scope], str]:
     return real_gh
 
 
 def test_installs_each_entry_in_order_for_each_agent(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     apply_profile(Scope.project(project), home, "demo", engine)
     assert _gh_installs(capfd.readouterr().out) == [
@@ -51,7 +51,7 @@ def test_installs_each_entry_in_order_for_each_agent(
 
 
 def test_state_records_installed_skills_and_dirs(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "demo", engine)
     assert activation is not None
@@ -66,7 +66,7 @@ def test_state_records_installed_skills_and_dirs(
 
 
 def test_bad_skill_stops_names_source_and_records_what_installed(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (home / "profiles" / "demo.profile").write(PROFILE.replace("@beta", "@nope"))
     with pytest.raises(SyncError) as excinfo:
@@ -81,6 +81,7 @@ def test_bad_skill_stops_names_source_and_records_what_installed(
     assert re.search(r'skill "nope" not found in local directory', captured.out + captured.err)
     # gamma never attempted, rules never copied
     assert _gh_installs(captured.out) == [("alpha", root) for root in ROOTS]
+    # gamma never attempted, rules never copied
     assert load_state(Scope.project(project)) == ProfileState(profile="demo", installed=_copies("alpha"))
     assert project_files(project) == sorted(
         [*(f"{c}/SKILL.md" for c in _copies("alpha")), STATE_FILE]
@@ -88,7 +89,7 @@ def test_bad_skill_stops_names_source_and_records_what_installed(
 
 
 def test_bad_first_entry_still_writes_state(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
 ) -> None:
     (home / "profiles" / "demo.profile").write(PROFILE.replace("@alpha", "@nope"))
     with pytest.raises(SyncError):
@@ -101,7 +102,7 @@ def test_bad_first_entry_still_writes_state(
 
 
 def test_rule_conflict_aborts_before_any_install(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (project / ".eca" / "rules").mkdir()
     (project / ".eca" / "rules" / "scope.md").write("mine\n")
@@ -119,7 +120,7 @@ def test_rule_conflict_aborts_before_any_install(
 def test_skill_collision_aborts_before_any_install(
     home: LocalPath,
     project: LocalPath,
-    engine: GhSkillEngine,
+    engine: Callable[[str, str, Scope], str],
     roots: tuple[str, ...],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -137,7 +138,7 @@ def test_skill_collision_aborts_before_any_install(
 
 
 def test_skill_and_rule_conflicts_are_listed_together(
-    home: LocalPath, project: LocalPath, engine: GhSkillEngine, capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (project / ".claude" / "skills" / "alpha").mkdir()
     (project / ".agents" / "skills" / "gamma").mkdir()
