@@ -2,3 +2,10 @@
 __pycache__/
 .mypy_cache/
 *.egg-info/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
