@@ -38,12 +38,10 @@ set:
 | Scope             | Flag            | Root          | ECA rules dir                                              | State file                                        |
 | ----------------- | --------------- | ------------- | ---------------------------------------------------------- | ------------------------------------------------- |
 | project (default) | `-C <dir>`      | the project   | `<project>/.eca/rules/`                                    | `<project>/.agent-profile.json`                   |
-| home              | `-g`/`--global` | `$HOME`       | `$XDG_CONFIG_HOME/eca/rules/` (default `~/.config/eca/rules/`) | `$XDG_CONFIG_HOME/agent-profile/state.json` (default `~/.config/agent-profile/state.json`) |
+| home              | `-g`/`--global` | `$HOME`       | `~/.config/eca/rules/`                                     | `~/.config/agent-profile/state.json`               |
 
-The home rules dir is ECA's global rules directory, found the way ECA finds
-it. In home scope `$XDG_CONFIG_HOME`, when set, must be inside `$HOME`, because
-installed paths are recorded relative to `$HOME`; otherwise `-g` refuses to
-run.
+The home rules dir is ECA's global rules directory. Both the rules and
+agent-profile's own state always sit under `~/.config/`.
 
 `-g` and `-C` are mutually exclusive.
 
@@ -127,10 +125,10 @@ Each set has two parts, both named after the set:
 | Skills | `profiles/<set>.profile` | `<project>/.agents/skills/` and `<project>/.claude/skills/` |
 | Rules  | `rules/<set>/*.md`       | `<project>/.eca/rules/` (home scope: `~/.config/eca/rules/`) |
 
-`agent-profile` reads `profiles/` and `rules/` from its home directory:
-`$XDG_CONFIG_HOME/agent-profile` (default `~/.config/agent-profile`), or the
-`--home` directory if given. The versioned sets themselves live outside the
-tool — in a dotfiles repo — and are copied into the home dir once per machine.
+`agent-profile` reads `profiles/` and `rules/` from
+`~/.config/agent-profile`, where `~` is the invoking user's home. The
+versioned sets themselves live outside the tool — in a dotfiles repo — and are
+copied into the home dir once per machine.
 
 ### Supported agents
 

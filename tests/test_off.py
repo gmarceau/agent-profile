@@ -24,8 +24,8 @@ def run(tmp: LocalPath, *args: str) -> int:
     return main(["agent-profile", "--project", str(tmp), *args])
 
 
-def _ambitious_home(tmp: LocalPath) -> LocalPath:
-    home = tmp / "home"
+def _ambitious_home(fake_home: LocalPath) -> LocalPath:
+    home = fake_home / ".config" / "agent-profile"
     (home / "profiles").mkdir()
     (home / "profiles" / "ambitious.profile").write(f"{FIXTURE_REPO}@alpha\n")
     (home / "rules" / "ambitious").mkdir()
@@ -45,8 +45,8 @@ def _is_empty(project: LocalPath) -> bool:
     return [p.name for p in project.list()] == [".git"]
 
 
-def _activate(project: LocalPath, home: LocalPath) -> None:
-    assert run(project, "--home", str(home), "ambitious") == 0
+def _activate(project: LocalPath) -> None:
+    assert run(project, "ambitious") == 0
     assert load_state(Scope.project(project)) is not None
 
 
@@ -66,10 +66,11 @@ def test_cleanup_dirs_derive_from_the_roots_deepest_first() -> None:
 
 
 def test_off_removes_exactly_the_recorded_paths(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     _decoys(project)
     assert run(project, "off") == 0
     assert "removed profile ambitious" in capfd.readouterr().out
@@ -92,18 +93,22 @@ def test_off_removes_exactly_the_recorded_paths(
     ]
 
 
-def test_off_removes_empty_dirs_and_keeps_non_empty_ones(tmp: LocalPath) -> None:
+def test_off_removes_empty_dirs_and_keeps_non_empty_ones(
+    tmp: LocalPath, fake_home: LocalPath
+) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     (project / ".claude" / "settings.json").write("{}\n")  # decoy one level up
     assert run(project, "off") == 0
     assert sorted(p.name for p in project.list()) == [".claude", ".git"]
     assert [p.name for p in (project / ".claude").list()] == ["settings.json"]
 
 
-def test_off_leaves_the_project_empty(tmp: LocalPath) -> None:
+def test_off_leaves_the_project_empty(tmp: LocalPath, fake_home: LocalPath) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     assert run(project, "off") == 0
     assert _is_empty(project)
 
@@ -114,9 +119,12 @@ def test_off_without_state_file_is_a_noop(tmp: LocalPath, capfd: pytest.CaptureF
     assert not (tmp / STATE_FILE).exists()
 
 
-def test_off_is_idempotent(tmp: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
+def test_off_is_idempotent(
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
+) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     assert run(project, "off") == 0
     assert run(project, "off") == 0
     assert "no profile active" in capfd.readouterr().out
@@ -139,9 +147,12 @@ def test_off_with_unknown_state_version_exits_2_and_touches_nothing(
     assert (tmp / STATE_FILE).exists()
 
 
-def test_off_never_runs_gh(tmp: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
+def test_off_never_runs_gh(
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
+) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     capfd.readouterr()
     with local.env(PATH="/nonexistent"):  # gh (and git) unreachable
         assert run(project, "off") == 0
@@ -152,8 +163,8 @@ def test_off_never_runs_gh(tmp: LocalPath, capfd: pytest.CaptureFixture[str]) ->
 # --- one-command switching ------------------------------------------------
 
 
-def _two_set_home(tmp: LocalPath) -> LocalPath:
-    home = _ambitious_home(tmp)
+def _two_set_home(fake_home: LocalPath) -> LocalPath:
+    home = _ambitious_home(fake_home)
     (home / "profiles" / "main.profile").write(f"{FIXTURE_REPO}@beta\n")
     (home / "rules" / "main").mkdir()
     (home / "rules" / "main" / "everyday.md").write("Small steps.\n")
@@ -161,12 +172,13 @@ def _two_set_home(tmp: LocalPath) -> LocalPath:
 
 
 def test_activating_another_set_switches_in_one_command(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    project, home = _project(tmp), _two_set_home(tmp)
-    assert run(project, "--home", str(home), "main") == 0
+    project = _project(tmp)
+    _two_set_home(fake_home)
+    assert run(project, "main") == 0
     capfd.readouterr()
-    assert run(project, "--home", str(home), "ambitious") == 0
+    assert run(project, "ambitious") == 0
     out = capfd.readouterr().out
     assert re.search(r"(?m)^Installed alpha \(from .*\) in \.claude/skills$", out)
     assert re.search(r"(?m)^removed profile main from .*\nactivated profile ambitious in ", out)
@@ -184,25 +196,27 @@ def test_activating_another_set_switches_in_one_command(
 
 
 def test_activating_the_active_set_is_a_noop(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    project, home = _project(tmp), _ambitious_home(tmp)
-    _activate(project, home)
+    project = _project(tmp)
+    _ambitious_home(fake_home)
+    _activate(project)
     before = (project / STATE_FILE).read()
     (project / ".eca" / "rules" / "scope.md").write("changed\n")
     capfd.readouterr()
-    assert run(project, "--home", str(home), "ambitious") == 0
+    assert run(project, "ambitious") == 0
     assert re.fullmatch(r"profile ambitious is already active in .*\n", capfd.readouterr().out)
     assert (project / STATE_FILE).read() == before
     assert (project / ".eca" / "rules" / "scope.md").read() == "changed\n"
 
 
 def test_switching_to_an_unknown_set_keeps_the_active_one(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, fake_home: LocalPath
 ) -> None:
-    project, home = _project(tmp), _ambitious_home(tmp)
-    _activate(project, home)
-    assert run(project, "--home", str(home), "nope") == 2
+    project = _project(tmp)
+    _ambitious_home(fake_home)
+    _activate(project)
+    assert run(project, "nope") == 2
     state = load_state(Scope.project(project))
     assert state is not None and state.profile == "ambitious"
     assert (project / ".agents" / "skills" / "alpha").exists()
@@ -212,12 +226,13 @@ def test_switching_to_an_unknown_set_keeps_the_active_one(
 
 
 def test_failed_activation_leaves_a_state_file_that_off_fully_cleans(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    project, home = _project(tmp), _ambitious_home(tmp)
+    project = _project(tmp)
+    home = _ambitious_home(fake_home)
     profile = home / "profiles" / "ambitious.profile"
     profile.write(f"{FIXTURE_REPO}@alpha\n{FIXTURE_REPO}@nope\n{FIXTURE_REPO}@gamma\n")
-    assert run(project, "--home", str(home), "ambitious") == 2
+    assert run(project, "ambitious") == 2
     captured = capfd.readouterr()
     assert re.search(rf"agent-profile: installing '{FIXTURE_REPO}@nope' \(line 2\) failed", captured.err)
     # stopped at the failing line: gamma never attempted, rules never copied
@@ -232,7 +247,7 @@ def test_failed_activation_leaves_a_state_file_that_off_fully_cleans(
     assert _is_empty(project)
     # and the set can be activated again once the profile is fixed
     profile.write(f"{FIXTURE_REPO}@alpha\n{FIXTURE_REPO}@gamma\n")
-    assert run(project, "--home", str(home), "ambitious") == 0
+    assert run(project, "ambitious") == 0
     assert project_files(project) == sorted([
         ".agents/skills/alpha/SKILL.md", ".claude/skills/alpha/SKILL.md",
         ".agents/skills/gamma/SKILL.md", ".claude/skills/gamma/SKILL.md",
@@ -241,10 +256,11 @@ def test_failed_activation_leaves_a_state_file_that_off_fully_cleans(
 
 
 def test_off_delete_failure_exits_2_keeps_state_and_rerun_completes(
-    tmp: LocalPath, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
 
     def denied(path: object, *args: object, **kwargs: object) -> None:
         raise PermissionError(13, "Permission denied", str(path))
@@ -265,10 +281,13 @@ def test_off_delete_failure_exits_2_keeps_state_and_rerun_completes(
     assert _is_empty(project)
 
 
-def test_off_resumes_after_partial_removal(tmp: LocalPath) -> None:
+def test_off_resumes_after_partial_removal(
+    tmp: LocalPath, fake_home: LocalPath
+) -> None:
     """Some recorded paths already gone (interrupted off): the rest still go."""
     project = _project(tmp)
-    _activate(project, _ambitious_home(tmp))
+    _ambitious_home(fake_home)
+    _activate(project)
     shutil.rmtree(project / ".agents" / "skills" / "alpha")
     assert run(project, "off") == 0
     assert _is_empty(project)

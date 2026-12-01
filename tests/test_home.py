@@ -9,7 +9,7 @@ from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
 from agent_profile.apply import apply_profile, revert_profile
-from agent_profile.errors import CLIError, SyncError
+from agent_profile.errors import SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, load_state
 
@@ -44,7 +44,7 @@ def fake_home(tmp: LocalPath) -> LocalPath:
 
 @pytest.fixture
 def scope(fake_home: LocalPath) -> Scope:
-    return Scope.home({"HOME": str(fake_home)})
+    return Scope.home(fake_home)
 
 
 def test_installs_into_home_and_records_home_relative_state(
@@ -70,24 +70,6 @@ def test_rules_go_into_the_eca_global_rules_dir(
     assert home_files(fake_home) == sorted([*(f"{c}/SKILL.md" for c in COPIES), *RULES, STATE])
     assert (fake_home / RULES[0]).read() == "rule\n"
     assert not (fake_home / ".eca").exists()
-
-
-def test_rules_honour_xdg_config_home(
-    home: LocalPath, fake_home: LocalPath, real_gh: Callable[[str, str, Scope], str]
-) -> None:
-    scope = Scope.home({"HOME": str(fake_home), "XDG_CONFIG_HOME": str(fake_home / "xdg")})
-    activation = apply_profile(scope, home, "demo", real_gh)
-    assert activation is not None
-    assert activation.state.installed == (*COPIES, "xdg/eca/rules/scope.md", "xdg/eca/rules/tests.md")
-    assert not (fake_home / ".config").exists()
-    revert_profile(scope, activation.state)
-    assert home_files(fake_home) == []
-    assert (fake_home / "xdg" / "eca" / "rules").is_dir()
-
-
-def test_xdg_config_home_outside_home_is_refused(tmp: LocalPath, fake_home: LocalPath) -> None:
-    with pytest.raises(CLIError, match=r"XDG_CONFIG_HOME .* is outside HOME"):
-        Scope.home({"HOME": str(fake_home), "XDG_CONFIG_HOME": str(tmp / "elsewhere")})
 
 
 def test_existing_home_rule_is_a_conflict(

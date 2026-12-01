@@ -47,14 +47,13 @@ def test_global_activate_and_off_with_a_fake_home(
     """-g end to end against GitHub: gh's login lives under HOME, so the fake
     HOME gets the real token through GH_TOKEN."""
     token = local["gh"]("auth", "token").strip()
-    ap_home = tmp / "ap-home"
-    (ap_home / "profiles").mkdir()
-    (ap_home / "profiles" / "one.profile").write("anthropics/skills@skill-creator\n")
     fake = tmp / "fakehome"
     fake.mkdir()
+    profiles = fake / ".config" / "agent-profile" / "profiles"
+    profiles.mkdir()
+    (profiles / "one.profile").write("anthropics/skills@skill-creator\n")
     with local.env(HOME=str(fake), GH_TOKEN=token):
-        local.env.pop("XDG_CONFIG_HOME", "")
-        assert main(["agent-profile", "--home", str(ap_home), "-g", "one"]) == 0
+        assert main(["agent-profile", "-g", "one"]) == 0
         # gh's verdicts flow through as they are printed; the filtered stdout
         # carries them plus the summary, and its stderr stays silent.
         captured = capfd.readouterr()
@@ -81,16 +80,17 @@ def test_activate_and_off_from_a_subdir_install_at_the_repo_root(tmp: LocalPath)
     repo = tmp / "repo"
     repo.mkdir()
     local["git"]("init", "-q", str(repo))
-    ap_home = tmp / "ap-home"
-    (ap_home / "profiles").mkdir()
-    (ap_home / "profiles" / "one.profile").write("anthropics/skills@skill-creator\n")
-    sub = repo / "sub"
-    sub.mkdir()
-    assert main(["agent-profile", "--home", str(ap_home), "-C", str(sub), "one"]) == 0
-    for root in (".agents", ".claude"):
-        assert (repo / root / "skills" / "skill-creator" / "SKILL.md").is_file()
-        assert not (sub / root).exists()
+    with local.env(HOME=str(tmp)):
+        profiles = tmp / ".config" / "agent-profile" / "profiles"
+        profiles.mkdir()
+        (profiles / "one.profile").write("anthropics/skills@skill-creator\n")
+        sub = repo / "sub"
+        sub.mkdir()
+        assert main(["agent-profile", "-C", str(sub), "one"]) == 0
+        for root in (".agents", ".claude"):
+            assert (repo / root / "skills" / "skill-creator" / "SKILL.md").is_file()
+            assert not (sub / root).exists()
 
-    assert main(["agent-profile", "-C", str(sub), "off"]) == 0
+        assert main(["agent-profile", "-C", str(sub), "off"]) == 0
     assert sorted(p.name for p in repo.list()) == [".git", "sub"]
     assert sub.list() == []

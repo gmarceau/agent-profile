@@ -1,12 +1,12 @@
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from plumbum import LocalPath, cli, local
 
 from agent_profile.apply import apply_profile, revert_profile
 from agent_profile.engine import install
 from agent_profile.errors import CLIError
-from agent_profile.profile import default_home
+from agent_profile.profile import PROFILE_HOME
 from agent_profile.scope import Scope, project_root
 from agent_profile.state import ProfileState, load_state
 
@@ -21,63 +21,55 @@ class AgentProfile(cli.Application):
     PROGNAME = "agent-profile"
     VERSION = "0.1.0"
 
-    engine: Callable[[str, str, Scope], str] = staticmethod(install)
-    """Class attribute so tests can swap in a fake; staticmethod keeps the
-    plain function (plumbum Applications bind function attributes as methods)."""
-
-    _project: LocalPath | None = None
-
-    @cli.switch(["-C", "--project"], cli.ExistingDirectory)
-    def set_project(self, path: LocalPath) -> None:
-        """Directory inside the project (default: current directory); the
-        project is its git repo's root, as for gh, else the directory itself"""
-        self._project = local.path(path)
+    _project = cli.SwitchAttr(
+        ["-C", "--project"],
+        cli.ExistingDirectory,  # validator: given values come back as LocalPath
+        # defaults skip argtype; project_root normalizes the "." fallback itself
+        default=".",
+        argname="path",
+        excludes=["-g"],
+        help="Directory inside the project; the project is its git repo's root, as for"
+        " gh, else the directory itself",
+    )
 
     @property
     def project(self) -> LocalPath:
-        return project_root(self._project if self._project is not None else local.cwd.getpath())
+        return project_root(self._project)
 
-    _global = cli.Flag(["-g", "--global"], help="Operate on the home dir ($HOME) instead of a project")
+    _global = cli.Flag(
+        ["-g", "--global"],
+        excludes=["-C"],
+        help="Operate on the home dir ($HOME) instead of a project",
+    )
 
     @property
     def scope(self) -> Scope:
-        if self._global and self._project is not None:
-            raise CLIError("-g and -C are mutually exclusive")
         if self._global:
-            return Scope.home(local.env.getdict())
-        return Scope.project(self.project, user_home=local.path(local.env["HOME"]))
+            return Scope.home(local.path("~"))  # local.path expands ~ against local.env["HOME"]
+        return Scope.project(self.project, user_home=local.path("~"))
 
-    _home: LocalPath | None = None
-
-    @cli.switch(["--home"], cli.ExistingDirectory)
-    def set_home(self, path: LocalPath) -> None:
-        """Directory holding profiles/ and rules/ (default: $XDG_CONFIG_HOME/agent-profile)"""
-        self._home = local.path(path)
-
-    @property
-    def home(self) -> LocalPath:
-        return self._home if self._home is not None else default_home(dict(local.env))
-
-    def main(self, *args: str) -> int | None:
+    # None: every main argument is a positional; plumbum validates the count
+    # and prints the names in the usage line.
+    @cli.positional(None)
+    def main(self, profile: str | None = None) -> None:
+        """The name of the profile set to activate."""
         if self.nested_command:
-            return None
-        if len(args) > 1:
-            raise CLIError(f"expected one profile name, got {len(args)}: {' '.join(args)}")
-        if not args:
+            return
+        if not profile:
             # A bare invocation shows the status of the scope it runs in.
-            return _show_status(self.scope)
-        name, scope = args[0], self.scope
+            _show_status(self.scope)
+            return
+        scope = self.scope
         active = load_state(scope)
-        activation = apply_profile(scope, self.home, name, self.engine)
+        activation = apply_profile(scope, local.path(PROFILE_HOME), profile, install)
         if activation is None:
-            print(f"profile {name} is already active in {scope.root}")
-            return 0
+            print(f"profile {profile} is already active in {scope.root}")
+            return
         if active is not None:
             print(f"removed profile {active.profile} from {scope.root}")
         state = activation.state
         print(f"activated profile {state.profile} in {scope.root}")
         _print_state(state)
-        return 0
 
 
 def _print_state(state: ProfileState) -> None:

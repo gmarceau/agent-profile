@@ -1,8 +1,6 @@
 """Where a set is installed: the root, how gh is told about it, and where
 agent-profile keeps its own files there."""
 
-import os
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -11,7 +9,6 @@ from plumbum import CommandNotFound
 from plumbum.commands import ProcessExecutionError
 
 from agent_profile.engine import SKILL_ROOTS
-from agent_profile.errors import CLIError
 
 STATE_FILE = ".agent-profile.json"
 
@@ -31,7 +28,8 @@ CLEANUP_DIRS = sorted(
 def project_root(directory: LocalPath) -> LocalPath:
     """The project gh skill's project scope means: the git toplevel containing
     `directory`, else `directory` itself (gh then installs in the cwd). Without
-    git on PATH there is no repo to find, so it is `directory` too."""
+    git on PATH there is no repo to find, so it is the directory too."""
+    directory = local.path(directory)  # str defaults become absolute LocalPaths
     try:
         top = local["git"]("-C", str(directory), "rev-parse", "--show-toplevel")
     except (ProcessExecutionError, CommandNotFound):
@@ -65,23 +63,14 @@ class Scope:
         )
 
     @classmethod
-    def home(cls, env: Mapping[str, str]) -> "Scope":
-        """$HOME, gh --scope user; state and ECA's global rules dir under
-        $XDG_CONFIG_HOME (or ~/.config), as ECA itself looks them up.
+    def home(cls, root: LocalPath) -> "Scope":
+        """`root` ($HOME), gh --scope user; the state file and ECA's global
+        rules dir sit under the root's `.config`, as ECA itself finds them.
 
         `off` never prunes directories in ~: it deletes only the paths it
-        recorded. Those are recorded relative to $HOME, so an
-        $XDG_CONFIG_HOME outside $HOME is refused.
+        recorded.
         """
-        root = local.path(env["HOME"])
-        xdg = env.get("XDG_CONFIG_HOME", "")
-        # The XDG spec says to ignore an empty or relative value.
-        config = local.path(xdg) if xdg.startswith("/") else root / ".config"
-        if os.path.commonpath([str(root), str(config)]) != str(root) or config == root:
-            raise CLIError(
-                f"XDG_CONFIG_HOME {config} is outside HOME {root}; "
-                "home scope needs it under HOME"
-            )
+        config = root / ".config"
         return cls(
             root=root,
             gh_scope="user",

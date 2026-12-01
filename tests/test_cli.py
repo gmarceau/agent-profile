@@ -2,7 +2,6 @@
 (see conftest.real_gh): assertions are on the files on disk and on stdout/stderr."""
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -10,8 +9,6 @@ from conftest import FIXTURE_DIR, FIXTURE_REPO, project_files
 from plumbum import LocalPath, local
 
 from agent_profile import main
-from agent_profile.cli import AgentProfile
-from agent_profile.engine import install
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
 
@@ -20,8 +17,9 @@ def run(project: LocalPath, *args: str) -> int:
     return main(["agent-profile", "--project", str(project), *args])
 
 
-def _home_with(tmp: LocalPath, name: str, skills: str, rules: dict[str, str] | None = None) -> LocalPath:
-    home = tmp / "home"
+def _home_with(fake_home: LocalPath, name: str, skills: str, rules: dict[str, str] | None = None) -> LocalPath:
+    """Profiles and rules under the default home: ~/.config/agent-profile."""
+    home = fake_home / ".config" / "agent-profile"
     (home / "profiles").mkdir()
     (home / "profiles" / f"{name}.profile").write(
         "".join(f"{FIXTURE_REPO}@{s}\n" for s in skills.split())
@@ -101,7 +99,7 @@ def test_bare_invocation_without_profile(tmp: LocalPath, capfd: pytest.CaptureFi
 def test_bare_invocation_in_home_scope(
     tmp: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    save_state(Scope.home(local.env.getdict()), ProfileState(profile="main"))
+    save_state(Scope.home(fake_home), ProfileState(profile="main"))
     with local.cwd(tmp):
         assert main(["agent-profile", "-g"]) == 0
     assert re.fullmatch(
@@ -113,16 +111,11 @@ def test_bare_invocation_in_home_scope(
 # --- activation through real gh ----------------------------------------------
 
 
-def test_cli_defaults_to_the_installed_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()  # drop conftest's engine swaps
-    assert AgentProfile.engine is install
-
-
 def test_activate_installs_each_skill_for_both_agents(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "demo", "alpha beta")
-    assert run(project, "--home", str(home), "demo") == 0
+    _home_with(fake_home, "demo", "alpha beta")
+    assert run(project, "demo") == 0
     out = capfd.readouterr().out
     for skill in ("alpha", "beta"):
         assert re.search(_installed_by_gh(skill, ".agents/skills"), out)
@@ -139,33 +132,30 @@ def test_activate_installs_each_skill_for_both_agents(
     assert re.search(r"(?m)^\s+local-path: .*/fixtures/skills/beta$", skill_md)
 
 
-def test_home_from_xdg_config_home(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+def test_profiles_are_read_from_the_users_config(
+    project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No --home and no env override: the default home resolves via XDG."""
-    home = tmp / "agent-profile"
-    (home / "profiles").mkdir()
-    (home / "profiles" / "envset.profile").write(f"{FIXTURE_REPO}@alpha\n")
-    with local.env(XDG_CONFIG_HOME=str(tmp)):
-        assert run(project, "envset") == 0
+    """No --home: profiles are the invoking user's ~/.config/agent-profile."""
+    _home_with(fake_home, "envset", "alpha")
+    assert run(project, "envset") == 0
     assert re.search(r"(?m)^activated profile envset in ", capfd.readouterr().out)
     assert project_files(project) == sorted([*_skill_files("alpha"), STATE_FILE])
 
 
 def test_activation_in_a_home_without_profiles_says_so(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    assert run(project, "--home", str(tmp), "nope") != 0
+    assert run(project, "nope") != 0
     err = capfd.readouterr().err
     assert "no profile sets in" in err
     assert "<set>.profile" in err
 
 
 def test_activate_then_status_then_off_empties_the_project(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "ambitious", "alpha", {"scope.md": "Go big.\n"})
-    assert run(project, "--home", str(home), "ambitious") == 0
+    _home_with(fake_home, "ambitious", "alpha", {"scope.md": "Go big.\n"})
+    assert run(project, "ambitious") == 0
     assert re.search(r"(?m)^  \.eca/rules/scope\.md$", capfd.readouterr().out)
     assert (project / ".eca" / "rules" / "scope.md").read() == "Go big.\n"
 
@@ -185,13 +175,13 @@ def test_activate_then_status_then_off_empties_the_project(
 
 
 def test_activate_and_off_from_a_subdir_use_the_repo_root(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """gh installs at the git toplevel; state, checks and cleanup follow it."""
-    home = _home_with(tmp, "demo", "alpha")
+    _home_with(fake_home, "demo", "alpha")
     sub = project / "sub"
     sub.mkdir()
-    assert run(sub, "--home", str(home), "demo") == 0
+    assert run(sub, "demo") == 0
     assert re.search(
         rf"activated profile demo in {re.escape(str(project))}\n", capfd.readouterr().out
     )
@@ -207,10 +197,10 @@ def test_activate_and_off_from_a_subdir_use_the_repo_root(
 
 
 def test_bad_skill_name_exits_2_and_off_cleans_up(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "demo", "alpha no-such-skill beta")
-    assert run(project, "--home", str(home), "demo") == 2
+    _home_with(fake_home, "demo", "alpha no-such-skill beta")
+    assert run(project, "demo") == 2
     captured = capfd.readouterr()
     # gh's own error text is on stderr through the pipeline; agent-profile's
     # error line adds the source, exit code and the off-clean-up hint.
@@ -233,11 +223,11 @@ def test_bad_skill_name_exits_2_and_off_cleans_up(
 
 
 def test_gh_missing_from_path_exits_2_with_a_hint(
-    tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]
+    tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "demo", "alpha")
+    _home_with(fake_home, "demo", "alpha")
     with local.env(PATH=str(tmp)):  # an existing dir without gh in it
-        assert run(project, "--home", str(home), "demo") == 2
+        assert run(project, "demo") == 2
     captured = capfd.readouterr()
     assert re.fullmatch(
         rf"agent-profile: installing '{FIXTURE_REPO}@alpha' \(line 1\) failed: "
@@ -250,35 +240,37 @@ def test_gh_missing_from_path_exits_2_with_a_hint(
     assert project_files(project) == [STATE_FILE]
 
 
-def test_unknown_set_exits_2(tmp: LocalPath, project: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
-    home = _home_with(tmp, "ambitious", "alpha")
-    assert run(project, "--home", str(home), "nope") == 2
+def test_unknown_set_exits_2(tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
+    _home_with(fake_home, "ambitious", "alpha")
+    assert run(project, "nope") == 2
     assert re.search(r"unknown profile 'nope' .*\n  available: ambitious\n", capfd.readouterr().err)
     assert project_files(project) == []
 
 
-def test_validate_subcommand_is_gone(tmp: LocalPath, project: LocalPath) -> None:
-    home = _home_with(tmp, "ambitious", "alpha")
-    assert run(project, "--home", str(home), "validate", "ambitious") != 0
+def test_validate_subcommand_is_gone(tmp: LocalPath, project: LocalPath, fake_home: LocalPath) -> None:
+    _home_with(fake_home, "ambitious", "alpha")
+    assert run(project, "validate", "ambitious") != 0
     assert project_files(project) == []
 
 
 # --- shipped data --------------------------------------------------------------
 
 
-def test_default_home_resolves_through_xdg() -> None:
-    from agent_profile.profile import default_home
+def test_profile_home_expands_the_invocations_user(tmp: LocalPath) -> None:
+    """PROFILE_HOME is `~` under the invoking user's $HOME, so fake homes work."""
+    from agent_profile.profile import PROFILE_HOME
 
-    xdg = local.path("/cfg")
-    assert default_home({"XDG_CONFIG_HOME": str(xdg), "HOME": "/h"}) == xdg / "agent-profile"
-    assert default_home({"HOME": "/h"}) == local.path("/h") / ".config" / "agent-profile"
+    fake = tmp / "fakehome"
+    with local.env(HOME=str(fake)):
+        assert local.path(PROFILE_HOME) == fake / ".config" / "agent-profile"
+    assert local.path(PROFILE_HOME) != fake / ".config" / "agent-profile"
 
 
-def test_seeded_home_parses_and_has_rules(tmp: LocalPath) -> None:
-    """A versioned home (profiles + rules dirs) is all `--home` needs."""
-    from agent_profile.profile import default_home, load_profile
+def test_a_versioned_home_has_profiles_and_rules(tmp: LocalPath) -> None:
+    """Profiles/ and rules/ dirs are all a home needs."""
+    from agent_profile.profile import load_profile
 
-    home = tmp / "agent-profile"
+    home = tmp / ".config" / "agent-profile"
     (home / "profiles").mkdir()
     (home / "profiles" / "seeded.profile").write(f"{FIXTURE_REPO}@alpha\n")
     (home / "rules" / "seeded").mkdir()
@@ -287,24 +279,12 @@ def test_seeded_home_parses_and_has_rules(tmp: LocalPath) -> None:
     loaded = load_profile(home, "seeded")
     assert loaded.entries
     assert list((home / "rules" / "seeded").glob("*.md"))
-    assert default_home({"XDG_CONFIG_HOME": str(tmp)}) == home
 
 
 # --- -g: home scope --------------------------------------------------------------
 
 HOME_STATE = ".config/agent-profile/state.json"
 HOME_RULES = (".config/eca/rules/scope.md", ".config/eca/rules/tests.md")
-
-
-@pytest.fixture
-def fake_home(tmp: LocalPath) -> Iterator[LocalPath]:
-    """HOME = tmp/fakehome for the CLI (it reads plumbum's local.env), with
-    XDG_CONFIG_HOME unset so state lands in fakehome/.config."""
-    fake = tmp / "fakehome"
-    fake.mkdir()
-    with local.env(HOME=str(fake)):
-        local.env.pop("XDG_CONFIG_HOME", "")
-        yield fake
 
 
 def _home_files(fake_home: LocalPath) -> list[str]:
@@ -315,8 +295,8 @@ def _home_files(fake_home: LocalPath) -> list[str]:
 def test_global_activate_status_off(
     tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "main", "alpha", {"scope.md": "rule\n", "tests.md": "rule\n"})
-    assert main(["agent-profile", "--home", str(home), "-g", "main"]) == 0
+    _home_with(fake_home, "main", "alpha", {"scope.md": "rule\n", "tests.md": "rule\n"})
+    assert main(["agent-profile", "-g", "main"]) == 0
     out = capfd.readouterr().out
     assert re.search(_installed_by_gh("alpha", ".agents/skills"), out)
     assert re.search(
@@ -325,7 +305,16 @@ def test_global_activate_status_off(
         r"  \.config/eca/rules/scope\.md\n  \.config/eca/rules/tests\.md\n$",
         out,
     )
-    assert _home_files(fake_home) == sorted([*_skill_files("alpha"), *HOME_RULES, HOME_STATE])
+    assert _home_files(fake_home) == sorted(
+        [
+            *_skill_files("alpha"),
+            *HOME_RULES,
+            ".config/agent-profile/profiles/main.profile",
+            ".config/agent-profile/rules/main/scope.md",
+            ".config/agent-profile/rules/main/tests.md",
+            HOME_STATE,
+        ]
+    )
 
     # plain status still shows the project (cwd), not home
     with local.cwd(project):
@@ -341,8 +330,15 @@ def test_global_activate_status_off(
 
     assert main(["agent-profile", "--global", "off"]) == 0
     assert capfd.readouterr().out == f"removed profile main from {fake_home}\n"
-    assert _home_files(fake_home) == []
-    assert (fake_home / ".config" / "eca" / "rules").is_dir()
+    # off removes only what activation installed; the seeded home stays
+    assert _home_files(fake_home) == sorted(
+        [
+            ".config/agent-profile/profiles/main.profile",
+            ".config/agent-profile/rules/main/scope.md",
+            ".config/agent-profile/rules/main/tests.md",
+        ]
+    )
+    assert (fake_home / ".config" / "eca" / "rules").is_dir()  # emptied, kept
     assert main(["agent-profile", "-g", "status"]) == 0
     assert capfd.readouterr().out == "no profile active\n"
 
@@ -350,8 +346,8 @@ def test_global_activate_status_off(
 def test_global_off_leaves_the_project_alone(
     tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    home = _home_with(tmp, "demo", "alpha")
-    assert run(project, "--home", str(home), "demo") == 0
+    _home_with(fake_home, "demo", "alpha")
+    assert run(project, "demo") == 0
     with local.cwd(project):
         assert main(["agent-profile", "-g", "off"]) == 0
     assert capfd.readouterr().out.endswith("no profile active\n")
@@ -360,13 +356,19 @@ def test_global_off_leaves_the_project_alone(
 
 @pytest.mark.parametrize("sub", [(), ("status",), ("off",)])
 def test_global_and_project_are_mutually_exclusive(
-    tmp: LocalPath, project: LocalPath, fake_home: LocalPath,
+    project: LocalPath, fake_home: LocalPath,
     capfd: pytest.CaptureFixture[str], sub: tuple[str, ...],
 ) -> None:
-    home = _home_with(tmp, "demo", "alpha")
     args = sub or ("demo",)
-    assert main(["agent-profile", "--home", str(home), "-g", "-C", str(project), *args]) == 2
-    assert capfd.readouterr().err == "agent-profile: -g and -C are mutually exclusive\n"
+    assert main(["agent-profile", "-g", "-C", str(project), *args]) == 2
+    # plumbum raises the exclusions at parse time and prints its own error and
+    # help; still exit 2, nothing was touched, and agent-profile adds nothing.
+    # Either switch may be reported as the offending "Given" one.
+    captured = capfd.readouterr()
+    assert re.match(
+        r"Error: Given -(C|g), the following are invalid \['-(g|C)'\]\n------\n", captured.out
+    )
+    assert not captured.err
     assert project_files(project) == []
     assert _home_files(fake_home) == []
 
@@ -375,8 +377,8 @@ def test_project_activation_refuses_a_skill_already_in_home(
     tmp: LocalPath, project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
     (fake_home / ".claude" / "skills" / "alpha").mkdir()
-    home = _home_with(tmp, "demo", "alpha")
-    assert run(project, "--home", str(home), "demo") == 2
+    _home_with(fake_home, "demo", "alpha")
+    assert run(project, "demo") == 2
     assert capfd.readouterr().err == (
         "agent-profile: skill alpha is already installed in your home "
         "(~/.claude/skills/alpha); remove it from one of the sets\n"

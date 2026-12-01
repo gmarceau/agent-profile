@@ -5,12 +5,10 @@ line or after whitespace; `owner/repo#dev` is a (rejected) git ref, not a
 comment, so it is never silently dropped.
 """
 
-import os
 import re
-from collections.abc import Mapping
 from pathlib import Path
 
-from plumbum import LocalPath, local
+from plumbum import LocalPath
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_profile.errors import ConfigError
@@ -22,6 +20,10 @@ collisions before installing. No `#ref` / pinned version support yet."""
 EXPECTED = "owner/repo@skill (one GitHub skill per line; git refs like #branch are not supported)"
 SET_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _COMMENT = re.compile(r"(^|\s)#.*$")
+
+PROFILE_HOME = "~/.config/agent-profile"
+"""The directory holding `profiles/` and `rules/`; `~` is the invoking user's
+home, expanded against the current env when turned into a `LocalPath`."""
 
 
 class ProfileEntry(BaseModel):
@@ -41,16 +43,6 @@ class Profile(BaseModel):
 
     name: str = Field(min_length=1)
     entries: tuple[ProfileEntry, ...] = Field(min_length=1)
-
-
-def default_home(env: Mapping[str, str] | None = None) -> LocalPath:
-    """Directory holding profiles/ and rules/: $XDG_CONFIG_HOME/agent-profile
-    (default ~/.config/agent-profile). The --home switch overrides it."""
-    env = env if env is not None else dict(os.environ)
-    xdg = env.get("XDG_CONFIG_HOME", "")
-    if xdg.startswith("/"):
-        return local.path(xdg) / "agent-profile"
-    return local.path(env.get("HOME", "")) / ".config" / "agent-profile"
 
 
 def parse_profile(name: str, text: str, origin: str | None = None) -> Profile:

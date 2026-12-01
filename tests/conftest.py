@@ -1,5 +1,5 @@
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -39,6 +39,16 @@ def project_files(project: LocalPath) -> list[str]:
         for p in root.rglob("*")
         if p.is_file() and ".git" not in p.relative_to(root).parts
     )
+
+
+@pytest.fixture
+def fake_home(tmp: LocalPath) -> Iterator[LocalPath]:
+    """HOME = tmp/fakehome for the CLI (profiles are read through local.path's
+    expansion of `~`); the home scope's own files land in fakehome/.config."""
+    fake = tmp / "fakehome"
+    fake.mkdir()
+    with local.env(HOME=str(fake)):
+        yield fake
 
 
 @pytest.fixture(autouse=True)

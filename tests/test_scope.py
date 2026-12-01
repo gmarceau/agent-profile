@@ -14,25 +14,13 @@ def test_project_scope_reproduces_the_project_layout(tmp: LocalPath) -> None:
     assert scope.cleanup_dirs == tuple(CLEANUP_DIRS)
 
 
-def test_home_scope_uses_home_gh_user_and_xdg_state(tmp: LocalPath) -> None:
-    scope = Scope.home({"HOME": str(tmp)})
+def test_home_scope_uses_home_gh_user_and_config_state(tmp: LocalPath) -> None:
+    scope = Scope.home(tmp)
     assert scope.root == tmp
     assert scope.gh_scope == "user"
     assert scope.state_file == tmp / ".config" / "agent-profile" / "state.json"
     assert scope.rules_dir == tmp / ".config" / "eca" / "rules"
     assert scope.cleanup_dirs == ()
-
-
-def test_home_scope_honours_xdg_config_home(tmp: LocalPath) -> None:
-    scope = Scope.home({"HOME": str(tmp), "XDG_CONFIG_HOME": str(tmp / "xdg")})
-    assert scope.state_file == tmp / "xdg" / "agent-profile" / "state.json"
-    assert scope.rules_dir == tmp / "xdg" / "eca" / "rules"
-
-
-@pytest.mark.parametrize("xdg", ["", "relative/dir"])
-def test_home_scope_ignores_empty_or_relative_xdg_config_home(tmp: LocalPath, xdg: str) -> None:
-    scope = Scope.home({"HOME": str(tmp), "XDG_CONFIG_HOME": xdg})
-    assert scope.state_file == tmp / ".config" / "agent-profile" / "state.json"
 
 
 def test_project_root_of_a_repo_subdir_is_the_toplevel(project: LocalPath) -> None:

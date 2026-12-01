@@ -105,7 +105,7 @@ def test_pipeline_runs_gh_in_the_scope_root_and_with_its_env(tmp: LocalPath) -> 
     (tmp / "home").mkdir()  # Popen needs the cwd to exist
     _retcode, _stdout, _stderr = pipeline(
         [argv0, "skill", "install", "o/r", "alpha", "--agent", "universal", "--scope", "user"],
-        Scope.home({"HOME": str(tmp / "home")}),
+        Scope.home(tmp / "home"),
     ) & TEE
     assert (tmp / "cwd.txt").read_text().strip() == str(tmp / "home")
     assert (tmp / "home.txt").read_text().strip() == str(tmp / "home")
