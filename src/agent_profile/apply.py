@@ -24,6 +24,14 @@ def _copy_file(src: LocalPath, dst: LocalPath) -> None:
     shutil.copyfile(src, dst)
 
 
+def _lexists(path: LocalPath) -> bool:
+    """Whether the path is there at all — a real file or a dangling symlink.
+    exists() follows links and plumbum has no lexists; the pre-install checks
+    must refuse a broken symlink instead of copying through it to whatever
+    it points at (possibly outside the scope)."""
+    return path.exists() or path.is_symlink()
+
+
 def _rel(scope: Scope, path: LocalPath) -> str:
     """Path recorded or shown relative to the scope root. plumbum's
     relative_to never raises, so a path outside the root yields `../x`
@@ -46,7 +54,7 @@ def _home_duplicates(scope: Scope, skills: list[str]) -> list[str]:
         found = [
             "~/" + "/".join((*parts, skill))
             for parts in SKILL_ROOTS
-            if os.path.lexists(home.join(*parts, skill))
+            if _lexists(home.join(*parts, skill))
         ]
         if found:
             lines.append(
@@ -83,8 +91,8 @@ def _check_no_conflicts(
     the user's home. gh skill refuses an existing skill too, but only one at
     a time and after earlier skills were already installed."""
     skill_dsts = [scope.root.join(*parts, skill) for skill in skills for parts in SKILL_ROOTS]
-    conflicts = [_rel(scope, dst) for dst in skill_dsts if dst.exists()]
-    conflicts += [_rel(scope, dst) for _, dst in targets if dst.exists()]
+    conflicts = [_rel(scope, dst) for dst in skill_dsts if _lexists(dst)]
+    conflicts += [_rel(scope, dst) for _, dst in targets if _lexists(dst)]
     problems = (
         ["refusing to overwrite files agent-profile does not own:"]
         + [f"  {c}" for c in conflicts]

@@ -88,6 +88,23 @@ def test_conflicting_rule_aborts_with_no_partial_copy(
     assert project_files(project) == [".eca/rules/tests.md"]
 
 
+def test_broken_symlink_at_a_rule_target_is_a_conflict(
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+) -> None:
+    rules = project / ".eca" / "rules"
+    rules.mkdir()
+    escapee = rules / "tests.md"
+    (project / "nowhere.md").symlink(escapee)  # dangling: target does not exist
+    with pytest.raises(SyncError) as excinfo:
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert ".eca/rules/tests.md" in str(excinfo.value)
+    assert escapee.is_symlink()  # kept: deleting or copying through it is the bug
+    assert not escapee.exists()  # and nothing was copied through the link
+    assert not (project / "nowhere.md").exists()  # its target was never written
+    assert load_state(Scope.project(project)) is None
+    assert project_files(project) == []  # is_file() follows the dangling link, so rglob hides it
+
+
 def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
     apply_profile(Scope.project(project), home, "norules", engine)
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
