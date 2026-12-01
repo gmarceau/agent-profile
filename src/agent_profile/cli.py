@@ -6,8 +6,7 @@ from plumbum import LocalPath, cli, local
 from agent_profile.apply import apply_profile, revert_profile
 from agent_profile.engine import install
 from agent_profile.errors import CLIError
-from agent_profile.profile import PROFILE_HOME
-from agent_profile.scope import Scope, project_root
+from agent_profile.scope import Scope, profile_home, project_root
 from agent_profile.state import ProfileState, load_state
 
 
@@ -23,9 +22,7 @@ class AgentProfile(cli.Application):
 
     _project = cli.SwitchAttr(
         ["-C", "--project"],
-        cli.ExistingDirectory,  # validator: given values come back as LocalPath
-        # defaults skip argtype; project_root normalizes the "." fallback itself
-        default=".",
+        cli.ExistingDirectory,
         argname="path",
         excludes=["-g"],
         help="Directory inside the project; the project is its git repo's root, as for"
@@ -34,7 +31,7 @@ class AgentProfile(cli.Application):
 
     @property
     def project(self) -> LocalPath:
-        return project_root(self._project)
+        return project_root(self._project if self._project is not None else local.cwd.getpath())
 
     _global = cli.Flag(
         ["-g", "--global"],
@@ -45,23 +42,20 @@ class AgentProfile(cli.Application):
     @property
     def scope(self) -> Scope:
         if self._global:
-            return Scope.home(local.path("~"))  # local.path expands ~ against local.env["HOME"]
+            return Scope.home(local.path("~"))
         return Scope.project(self.project, user_home=local.path("~"))
 
-    # None: every main argument is a positional; plumbum validates the count
-    # and prints the names in the usage line.
     @cli.positional(None)
     def main(self, profile: str | None = None) -> None:
         """The name of the profile set to activate."""
         if self.nested_command:
             return
         if not profile:
-            # A bare invocation shows the status of the scope it runs in.
             _show_status(self.scope)
             return
         scope = self.scope
         active = load_state(scope)
-        activation = apply_profile(scope, local.path(PROFILE_HOME), profile, install)
+        activation = apply_profile(scope, profile_home(), profile, install)
         if activation is None:
             print(f"profile {profile} is already active in {scope.root}")
             return

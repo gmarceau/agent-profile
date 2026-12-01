@@ -15,24 +15,25 @@ STATE_FILE = ".agent-profile.json"
 inside CONFIG_DIR instead: same role, different name (deliberate; README's
 scope table)."""
 
-RULES_DIR = (".eca", "rules")
-"""ECA's rules dir under a project root. The home scope nests it under .config
-with a dotless eca instead (see HOME_RULES_DIR)."""
+RULES_DIR = LocalPath(".eca") / "rules"
+"""ECA's rules dir under a project root, as a relative fragment joined onto
+the scope root (root / RULES_DIR). The home scope nests it under .config with
+a dotless eca instead (see HOME_RULES_DIR)."""
 
-CONFIG_DIR = (".config", "agent-profile")
-"""agent-profile's config dir under $HOME. profile.py spells this same
-directory as the `~` string PROFILE_HOME, which the CLI expands against the
-current env."""
+CONFIG_DIR = LocalPath(".config") / "agent-profile"
+"""agent-profile's own config dir under $HOME: profiles/, rules/, and under it
+the home-scope state file. profile_home() resolves it against the current env."""
 
-HOME_RULES_DIR = (".config", "eca", "rules")
-"""ECA's global rules dir under $HOME, as ECA itself finds it. Diverges from
-RULES_DIR on purpose: under .config ECA's own sliver is dotless (`eca`, not
-`.eca`)."""
+HOME_RULES_DIR = LocalPath(".config") / "eca" / "rules"
+"""ECA's rules dir under $HOME. Rules are the one payload that only ECA reads:
+skills go into the SKILL_ROOTS dirs gh skill installs for every supported
+harness, in both scopes. Diverges from RULES_DIR on purpose: under .config the
+dir is dotless (`eca`, not `.eca`)."""
 
 CLEANUP_DIRS = sorted(
     {
         "/".join(parts[:depth])
-        for parts in (*SKILL_ROOTS, RULES_DIR)
+        for parts in (*SKILL_ROOTS, tuple(str(RULES_DIR).split("/")))
         for depth in range(1, len(parts) + 1)
     },
     key=lambda d: (-d.count("/"), d),
@@ -40,11 +41,16 @@ CLEANUP_DIRS = sorted(
 """Project dirs `off` removes when left empty, deepest first: .agents/skills, .agents, …"""
 
 
+def profile_home() -> LocalPath:
+    """agent-profile's own dir under ~ (profiles/ and rules/, i.e. CONFIG_DIR);
+    built per call, so the ~ expands against local.env["HOME"] at invocation."""
+    return local.path("~") / CONFIG_DIR
+
+
 def project_root(directory: LocalPath) -> LocalPath:
     """The project gh skill's project scope means: the git toplevel containing
     `directory`, else `directory` itself (gh then installs in the cwd). Without
     git on PATH there is no repo to find, so it is the directory too."""
-    directory = local.path(directory)  # str defaults become absolute LocalPaths
     try:
         top = local["git"]("-C", str(directory), "rev-parse", "--show-toplevel")
     except (ProcessExecutionError, CommandNotFound):
@@ -65,14 +71,14 @@ class Scope:
     def state_file(self) -> LocalPath:
         if self.gh_scope == "project":
             return self.root / STATE_FILE
-        return self.root.join(*CONFIG_DIR, "state.json")
+        return self.root / CONFIG_DIR / "state.json"
 
     @property
     def rules_dir(self) -> LocalPath:
         """Where ECA rule files are copied."""
         if self.gh_scope == "project":
-            return self.root.join(*RULES_DIR)
-        return self.root.join(*HOME_RULES_DIR)
+            return self.root / RULES_DIR
+        return self.root / HOME_RULES_DIR
 
     @property
     def cleanup_dirs(self) -> tuple[str, ...]:

@@ -21,10 +21,6 @@ EXPECTED = "owner/repo@skill (one GitHub skill per line; git refs like #branch a
 SET_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _COMMENT = re.compile(r"(^|\s)#.*$")
 
-PROFILE_HOME = "~/.config/agent-profile"
-"""The directory holding `profiles/` and `rules/`; `~` is the invoking user's
-home, expanded against the current env when turned into a `LocalPath`."""
-
 
 class ProfileEntry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

@@ -257,13 +257,13 @@ def test_validate_subcommand_is_gone(tmp: LocalPath, project: LocalPath, fake_ho
 
 
 def test_profile_home_expands_the_invocations_user(tmp: LocalPath) -> None:
-    """PROFILE_HOME is `~` under the invoking user's $HOME, so fake homes work."""
-    from agent_profile.profile import PROFILE_HOME
+    """profile_home() is the invoking user's $HOME-based dir, so fake homes work."""
+    from agent_profile.scope import profile_home
 
     fake = tmp / "fakehome"
     with local.env(HOME=str(fake)):
-        assert local.path(PROFILE_HOME) == fake / ".config" / "agent-profile"
-    assert local.path(PROFILE_HOME) != fake / ".config" / "agent-profile"
+        assert profile_home() == fake / ".config" / "agent-profile"
+    assert profile_home() != fake / ".config" / "agent-profile"
 
 
 def test_a_versioned_home_has_profiles_and_rules(tmp: LocalPath) -> None:
