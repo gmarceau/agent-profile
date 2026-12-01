@@ -8,7 +8,7 @@ import pytest
 from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
-from agent_profile.apply import apply_profile
+from agent_profile.apply import apply_profile, _rel
 from agent_profile.errors import CLIError, ConfigError, SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
@@ -137,6 +137,14 @@ def test_failure_mid_copy_still_records_what_was_copied(
     state = load_state(Scope.project(project))
     assert state is not None
     assert state.installed == (*SKILLS, ".eca/rules/scope.md")
+
+
+def test_rel_refuses_paths_outside_the_root(project: LocalPath) -> None:
+    escapee = project / ".." / "outside.md"
+    with pytest.raises(CLIError) as excinfo:
+        _rel(Scope.project(project), escapee)
+    assert str(escapee) in str(excinfo.value)
+    assert str(project) in str(excinfo.value)
 
 
 def test_sync_error_is_a_cli_error() -> None:

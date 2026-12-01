@@ -25,6 +25,12 @@ def _copy_file(src: LocalPath, dst: LocalPath) -> None:
 
 
 def _rel(scope: Scope, path: LocalPath) -> str:
+    """Path recorded or shown relative to the scope root. plumbum's
+    relative_to never raises, so a path outside the root yields `../x`
+    instead of an error; refuse it here, where the only backstop would
+    otherwise be the save-time ProjectPath check, after the install."""
+    if not path.is_relative_to(scope.root):
+        raise CLIError(f"{path} is not under the scope root {scope.root}")
     return str(path.relative_to(scope.root))
 
 
