@@ -8,8 +8,9 @@ import pytest
 from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
+import agent_profile.update
 from agent_profile.apply import apply_profile
-from agent_profile.errors import CLIError, SyncError
+from agent_profile.errors import CLIError, EngineError, SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, Pin, ProfileState, load_state
 from agent_profile.update import update_profile
@@ -198,3 +199,40 @@ def test_a_failed_install_still_records_what_changed(
     with pytest.raises(SyncError):
         update_profile(scope, home, (), dry_run=False, install=real_gh)
     assert _state(scope).installed == tuple(_dirs("alpha"))  # beta's removal is recorded
+
+
+def test_a_failing_save_alone_raises_cli_error(
+    home: LocalPath, project: LocalPath, real_gh: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_profile.update as update_mod
+
+    def failing_save(scope: Scope, state: ProfileState) -> None:
+        raise OSError("disk full")
+
+    scope = _activate(home, project, real_gh, "alpha")
+    monkeypatch.setattr(update_mod, "save_state", failing_save)
+    with pytest.raises(CLIError) as excinfo:
+        update_profile(scope, home, (), dry_run=False, install=real_gh)
+    assert "disk full" in str(excinfo.value)
+    assert STATE_FILE in str(excinfo.value)
+    assert "remove" in str(excinfo.value)
+
+
+def test_a_failing_save_keeps_the_in_flight_error(
+    home: LocalPath, project: LocalPath, real_gh: Install, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def boom(repo: str, skill: str, scope: Scope, ref: str | None = None) -> str:
+        raise EngineError("boom")
+
+    def failing_save(scope: Scope, state: ProfileState) -> None:
+        raise OSError("disk full")
+
+    scope = _activate(home, project, real_gh, "alpha", "beta")
+    _profile(home, "alpha", "gamma")  # beta dropped; the add fails
+    monkeypatch.setattr(agent_profile.update, "save_state", failing_save)
+    with pytest.raises(SyncError) as excinfo:
+        update_profile(scope, home, (), dry_run=False, install=boom)
+    assert "boom" in str(excinfo.value)  # the in-flight error, not the save's
+    err = capfd.readouterr().err
+    assert "could not save state" in err
+    assert "off may not clean everything" in err

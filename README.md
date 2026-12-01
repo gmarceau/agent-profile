@@ -210,7 +210,9 @@ in your own skill repository).
    `#ref` pin changed is reinstalled, and rule files are copied (new or
    changed) or removed (dropped). As in activation, the conflict checks run
    before anything is touched, and the state file is updated even after a
-   failure.
+   failure. Re-pointing a skill at another repo or path is a no-op unless its
+   `#ref` changes too: update reinstalls only what the pin bookkeeping sees
+   (to re-point, change the `#ref`, or `off` and re-activate).
 2. It runs `gh skill update` on the skills it left in place, with the same
    flags: gh compares each skill with its repository and re-downloads the
    ones that changed. Its interface is gh's own
@@ -219,7 +221,9 @@ in your own skill repository).
    up-to-date skills, and `--dry-run` only reports. `-g`/`-C` take the place
    of gh's `--dir`. `--unpin` is left out: pins come from the profile file,
    so edit the `#ref` there and run `update`. `update` exits with gh's exit
-   code.
+   code. gh skips a pinned skill with a terminal notice: a pinned skill
+   refreshes when its `#ref` changes (and update reinstalls it then), never
+   from `gh skill update` itself — `--force` does not override that.
 
 With skill names, both steps only touch those skills, and rules are left
 alone. With `--dry-run`, step 1 prints what it would do and changes nothing.

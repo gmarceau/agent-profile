@@ -7,7 +7,7 @@ import pytest
 from plumbum import LocalPath, local
 
 from agent_profile import main
-from agent_profile.engine import SKILL_ROOTS, install
+from agent_profile.engine import SKILL_ROOTS, install, update
 from agent_profile.scope import Scope
 from agent_profile.errors import EngineError
 
@@ -78,6 +78,24 @@ def test_a_skill_md_path_token_installs_its_dir(repo: LocalPath) -> None:
         == "skill-creator"
     )
     assert (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").is_file()
+
+
+def test_real_update_passes_through_and_keeps_a_pinned_skill(repo: LocalPath) -> None:
+    """`update` hands the terminal to gh, so its own output is not captured
+    (that is the point). gh's documented skip-list keeps the pinned skill
+    exactly in place; the unpinned one refreshes (or reports as up to date)."""
+    assert install("anthropics/skills", "skill-creator", Scope.project(repo)) == "skill-creator"
+    assert update(Scope.project(repo), ("skill-creator",), ("--all",)) == 0
+    assert (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").is_file()
+
+    assert (
+        install("anthropics/skills", "slack-gif-creator", Scope.project(repo), PIN_SHA)
+        == "slack-gif-creator"
+    )
+    assert update(Scope.project(repo), ("slack-gif-creator",), ("--all",)) == 0
+    for root in SKILL_ROOTS:
+        text = (repo.join(*root, "slack-gif-creator", "SKILL.md")).read_text()
+        assert re.search(rf"(?m)^\s*github-pinned: {PIN_SHA}$", text), "gh skipped the pin"
 
 
 def test_bogus_pin_is_an_engine_error_naming_the_pinned_source(repo: LocalPath) -> None:

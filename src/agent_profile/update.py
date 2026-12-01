@@ -7,6 +7,7 @@ failure.
 """
 
 import filecmp
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -145,5 +146,24 @@ def update_profile(
             installed=tuple(installed),
             pins=tuple(Pin(skill=s, ref=ref) for s, ref in refs.items() if ref is not None),
         )
-        save_state(scope, new_state)
+        # sys.exc_info inside except would report the save's own OSError, so
+        # the in-flight check has to happen before the save (as in apply).
+        in_flight = sys.exc_info()[0]  # an error unwinding through here, else None
+        try:
+            save_state(scope, new_state)
+        except OSError as e:
+            if in_flight is not None:
+                # The in-flight error is what the user must see; a save failure
+                # here only shrinks what `off` will find to clean up.
+                print(
+                    f"agent-profile: warning: could not save state: {e}\n"
+                    "off may not clean everything",
+                    file=sys.stderr,
+                )
+            else:
+                raise CLIError(
+                    f"could not save {scope.state_file}: {e.strerror or e}\n"
+                    f"the set's changes are applied but not recorded, so `off` "
+                    "will not remove them; fix the cause and remove them by hand"
+                ) from e
     return Update(state=new_state, keep=keep, lines=tuple(done))

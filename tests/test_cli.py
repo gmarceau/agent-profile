@@ -526,3 +526,25 @@ def test_update_with_nothing_left_to_update_skips_gh(
     (home / "profiles" / "demo.profile").write(f"{FIXTURE_REPO}@alpha\n")
     assert run(project, "update", "beta") == 0
     assert gh_updates == []
+
+
+def test_a_home_scope_update_syncs_in_the_home(
+    tmp: LocalPath,
+    fake_home: LocalPath,
+    gh_updates: list[tuple[Scope, tuple[str, ...], tuple[str, ...]]],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _home_with(fake_home, "main", "alpha")
+    assert main(["agent-profile", "-g", "main"]) == 0
+    _home_with(fake_home, "main", "alpha beta")
+    capfd.readouterr()
+    assert main(["agent-profile", "-g", "update"]) == 0
+    out = capfd.readouterr().out
+    assert re.search(rf"(?m)^installed {FIXTURE_REPO}@beta$", out)
+    assert out.endswith(
+        f"updated profile main in {fake_home}\ninstalled:\n"
+        "  .agents/skills/alpha\n  .claude/skills/alpha\n"
+        "  .agents/skills/beta\n  .claude/skills/beta\n"
+    )
+    ((scope, skills, flags),) = gh_updates
+    assert (scope.root, scope.gh_scope, skills, flags) == (fake_home, "user", ("alpha",), ())
