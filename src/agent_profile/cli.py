@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from plumbum import LocalPath, cli, local
 
 from agent_profile.apply import apply_profile, revert_profile
-from agent_profile.engine import install
+from agent_profile.engine import install, skill_of
 from agent_profile.engine import update as gh_update
 from agent_profile.errors import CLIError
 from agent_profile.scope import Scope, profile_home, project_root
@@ -71,8 +71,8 @@ class AgentProfile(cli.Application):
 def _installed_line(path: str, pins: dict[str, str]) -> str:
     """`installed:` listing entry: the relative path, with each skill dir whose
     skill the profile pinned annotated with its ref (rule files are never)."""
-    parts = path.split("/")
-    ref = pins.get(parts[-1]) if len(parts) > 1 and parts[-2] == "skills" else None
+    skill = skill_of(path)
+    ref = pins.get(skill) if skill is not None else None
     return f"  {path}" if ref is None else f"  {path} (pinned to {ref})"
 
 

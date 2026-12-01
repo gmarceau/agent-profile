@@ -14,14 +14,14 @@ from dataclasses import dataclass
 from plumbum import LocalPath
 
 from agent_profile.apply import (
-    _check_no_conflicts,
-    _copy_file,
-    _install_skills,
-    _rel,
-    _remove,
-    _rule_targets,
+    check_no_conflicts,
+    copy_file,
+    install_skills,
+    rel,
+    remove,
+    rule_targets,
 )
-from agent_profile.engine import SKILL_ROOTS
+from agent_profile.engine import skill_of
 from agent_profile.errors import CLIError
 from agent_profile.profile import Profile, load_profile
 from agent_profile.scope import Scope
@@ -37,15 +37,9 @@ class Update:
     """One line per change made (or, in a dry run, planned)."""
 
 
-def _skill_of(path: str) -> str | None:
-    """The skill an installed path is the dir of, None for a rule file."""
-    parts = tuple(path.split("/"))
-    return parts[-1] if parts[:-1] in SKILL_ROOTS else None
-
-
 def _skills(paths: Sequence[str]) -> list[str]:
     """The skills installed paths are dirs of, once each, in order."""
-    return list(dict.fromkeys(s for s in map(_skill_of, paths) if s is not None))
+    return list(dict.fromkeys(s for s in map(skill_of, paths) if s is not None))
 
 
 def update_profile(
@@ -83,21 +77,21 @@ def update_profile(
         if wanted(e.dir_name) and (e.dir_name not in skills or e.dir_name in drop)
     ]
     keep = tuple(s for s in skills if wanted(s) and s not in drop)
-    drop_paths = [p for p in state.installed if _skill_of(p) in drop]
+    drop_paths = [p for p in state.installed if skill_of(p) in drop]
 
-    rule_paths = [p for p in state.installed if _skill_of(p) is None]
-    targets = [] if names else _rule_targets(scope, home, state.profile)
-    target_paths = [_rel(scope, dst) for _, dst in targets]
+    rule_paths = [p for p in state.installed if skill_of(p) is None]
+    targets = [] if names else rule_targets(scope, home, state.profile)
+    target_paths = [rel(scope, dst) for _, dst in targets]
     drop_rules = [] if names else [p for p in rule_paths if p not in target_paths]
     copies = [
         (src, dst) for src, dst in targets
         if not dst.exists() or not filecmp.cmp(src, dst, shallow=False)
     ]
 
-    _check_no_conflicts(
+    check_no_conflicts(
         scope,
         [e.dir_name for e in add if e.dir_name not in drop],
-        [(src, dst) for src, dst in targets if _rel(scope, dst) not in rule_paths],
+        [(src, dst) for src, dst in targets if rel(scope, dst) not in rule_paths],
     )
 
     if dry_run:
@@ -105,7 +99,7 @@ def update_profile(
             *(f"would remove {p}" for p in drop_paths),
             *(f"would install {e.source}" for e in add),
             *(f"would remove {p}" for p in drop_rules),
-            *(f"would copy {_rel(scope, dst)}" for _, dst in copies),
+            *(f"would copy {rel(scope, dst)}" for _, dst in copies),
         )
         return Update(state=state, keep=keep, lines=lines)
 
@@ -114,25 +108,25 @@ def update_profile(
     added = {e.dir_name for e in add}
     try:
         for path in drop_paths:
-            _remove(scope.root / path)
+            remove(scope.root / path)
             installed.remove(path)
             done.append(f"removed {path}")
         if add:
             new: list[str] = []
             try:
-                _install_skills(scope, Profile(name=profile.name, entries=tuple(add)), install, new)
+                install_skills(scope, Profile(name=profile.name, entries=tuple(add)), install, new)
             finally:
                 installed += new
             done += [f"installed {e.source}" for e in add]
         for path in drop_rules:
-            _remove(scope.root / path)
+            remove(scope.root / path)
             installed.remove(path)
             done.append(f"removed {path}")
         if copies:
             scope.rules_dir.mkdir()
         for src, dst in copies:
-            _copy_file(src, dst)
-            path = _rel(scope, dst)
+            copy_file(src, dst)
+            path = rel(scope, dst)
             if path not in installed:
                 installed.append(path)
             done.append(f"copied {path}")

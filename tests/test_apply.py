@@ -8,7 +8,7 @@ import pytest
 from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
-from agent_profile.apply import apply_profile, _rel
+from agent_profile.apply import apply_profile, rel
 from agent_profile.errors import CLIError, ConfigError, EngineError, SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, Pin, ProfileState, load_state, save_state
@@ -193,7 +193,7 @@ def test_failure_mid_copy_still_records_what_was_copied(
 ) -> None:
     import agent_profile.apply as apply_mod
 
-    real_copy = apply_mod._copy_file
+    real_copy = apply_mod.copy_file
     calls = []
 
     def flaky_copy(src: LocalPath, dst: LocalPath) -> None:
@@ -202,7 +202,7 @@ def test_failure_mid_copy_still_records_what_was_copied(
             raise OSError("disk full")
         real_copy(src, dst)
 
-    monkeypatch.setattr(apply_mod, "_copy_file", flaky_copy)
+    monkeypatch.setattr(apply_mod, "copy_file", flaky_copy)
     with pytest.raises(CLIError) as excinfo:
         apply_profile(Scope.project(project), home, "ambitious", engine)
     assert "disk full" in str(excinfo.value)
@@ -253,7 +253,7 @@ def test_failing_save_keeps_the_in_flight_error(
 def test_rel_refuses_paths_outside_the_root(project: LocalPath) -> None:
     escapee = project / ".." / "outside.md"
     with pytest.raises(CLIError) as excinfo:
-        _rel(Scope.project(project), escapee)
+        rel(Scope.project(project), escapee)
     assert str(escapee) in str(excinfo.value)
     assert str(project) in str(excinfo.value)
 

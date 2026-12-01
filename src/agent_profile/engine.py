@@ -38,6 +38,14 @@ AGENT_TARGETS: Mapping[str, tuple[str, str]] = {
 SKILL_ROOTS: tuple[tuple[str, str], ...] = tuple(AGENT_TARGETS.values())
 
 
+def skill_of(path: str) -> str | None:
+    """The skill an installed state path is the dir of, None for a rule file:
+    its leading components are an agent's skills dir from SKILL_ROOTS, and its
+    tail is the skill dir gh named after SKILL.md's frontmatter name."""
+    parts = tuple(path.split("/"))
+    return parts[-1] if parts[:-1] in SKILL_ROOTS else None
+
+
 def noise_filter() -> BaseCommand:
     """`sed` dropping every line matching GH_NOISY; it is the stage gh's output
     pipes into. It always exits 0, so unlike `grep -v` (exit code 1 when it

@@ -21,7 +21,7 @@ from agent_profile.scope import Scope
 from agent_profile.state import Pin, ProfileState, load_state, save_state
 
 
-def _copy_file(src: LocalPath, dst: LocalPath) -> None:
+def copy_file(src: LocalPath, dst: LocalPath) -> None:
     shutil.copyfile(src, dst)
 
 
@@ -33,7 +33,7 @@ def _lexists(path: LocalPath) -> bool:
     return path.exists() or path.is_symlink()
 
 
-def _rel(scope: Scope, path: LocalPath) -> str:
+def rel(scope: Scope, path: LocalPath) -> str:
     """Path recorded or shown relative to the scope root. plumbum's
     relative_to never raises, so a path outside the root yields `../x`
     instead of an error; refuse it here, where the only backstop would
@@ -70,7 +70,7 @@ class Activation:
     state: ProfileState
 
 
-def _rule_targets(
+def rule_targets(
     scope: Scope, home: LocalPath, name: str
 ) -> list[tuple[LocalPath, LocalPath]]:
     """(source, target) pairs for set `name`'s rules, sources sorted by name.
@@ -84,7 +84,7 @@ def _rule_targets(
     return [(src, scope.rules_dir / src.name) for src in sorted(rules_src.glob("*.md"))]
 
 
-def _check_no_conflicts(
+def check_no_conflicts(
     scope: Scope, skills: list[str], targets: list[tuple[LocalPath, LocalPath]]
 ) -> None:
     """Refuse, in one error and before anything is installed: every skill dir
@@ -92,8 +92,8 @@ def _check_no_conflicts(
     the user's home. gh skill refuses an existing skill too, but only one at
     a time and after earlier skills were already installed."""
     skill_dsts = [scope.root.join(*parts, skill) for skill in skills for parts in SKILL_ROOTS]
-    conflicts = [_rel(scope, dst) for dst in skill_dsts if _lexists(dst)]
-    conflicts += [_rel(scope, dst) for _, dst in targets if _lexists(dst)]
+    conflicts = [rel(scope, dst) for dst in skill_dsts if _lexists(dst)]
+    conflicts += [rel(scope, dst) for _, dst in targets if _lexists(dst)]
     problems = (
         ["refusing to overwrite files agent-profile does not own:"]
         + [f"  {c}" for c in conflicts]
@@ -105,7 +105,7 @@ def _check_no_conflicts(
         raise SyncError("\n".join(problems))
 
 
-def _install_skills(
+def install_skills(
     scope: Scope,
     profile: Profile,
     install: Callable[[str, str, Scope, str | None], str],
@@ -127,7 +127,7 @@ def _install_skills(
         finally:
             # The conflict check proved none of these existed, so whatever
             # is there now (even a partial copy from a failed install) is ours.
-            installed += [_rel(scope, c) for c in copies if c.exists()]
+            installed += [rel(scope, c) for c in copies if c.exists()]
 
 
 def _install_rules(
@@ -138,8 +138,8 @@ def _install_rules(
     if targets:
         scope.rules_dir.mkdir()
     for src, dst in targets:
-        _copy_file(src, dst)
-        installed.append(_rel(scope, dst))
+        copy_file(src, dst)
+        installed.append(rel(scope, dst))
 
 
 def apply_profile(
@@ -156,10 +156,10 @@ def apply_profile(
     if active is not None:
         revert_profile(scope, active)
 
-    targets = _rule_targets(scope, home, name)
+    targets = rule_targets(scope, home, name)
     # The checks and pins key on the dir a token installs into: gh resolves the
     # skill argument, and the profile's token may name it by path too.
-    _check_no_conflicts(scope, [entry.dir_name for entry in profile.entries], targets)
+    check_no_conflicts(scope, [entry.dir_name for entry in profile.entries], targets)
 
     installed: list[str] = []
     pins = tuple(
@@ -168,7 +168,7 @@ def apply_profile(
         if entry.ref is not None
     )
     try:
-        _install_skills(scope, profile, install, installed)
+        install_skills(scope, profile, install, installed)
         _install_rules(scope, targets, installed)
     except OSError as e:
         raise CLIError(
@@ -199,7 +199,7 @@ def apply_profile(
     return Activation(state=state)
 
 
-def _remove(path: LocalPath) -> None:
+def remove(path: LocalPath) -> None:
     p = str(path)
     if os.path.isdir(p) and not os.path.islink(p):
         shutil.rmtree(p)
@@ -214,7 +214,7 @@ def revert_profile(scope: Scope, state: ProfileState) -> None:
     """
     try:
         for rel in state.installed:
-            _remove(scope.root / rel)
+            remove(scope.root / rel)
         for rel in scope.cleanup_dirs:
             d = scope.root / rel
             if d.is_dir() and not d.list():
