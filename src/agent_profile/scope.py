@@ -42,25 +42,31 @@ class Scope:
     root: LocalPath
     """Installed paths are recorded relative to this."""
     gh_scope: Literal["project", "user"]
-    state_file: LocalPath
-    rules_dir: LocalPath
-    """Where ECA rule files are copied."""
-    cleanup_dirs: tuple[str, ...]
-    """Root-relative dirs `off` removes when left empty, deepest first."""
     user_home: LocalPath | None = None
     """Project scope: the user's $HOME, whose installed skills a project set
     must not duplicate. None in home scope, or to skip that check."""
 
+    @property
+    def state_file(self) -> LocalPath:
+        if self.gh_scope == "project":
+            return self.root / STATE_FILE
+        return self.root / ".config" / "agent-profile" / "state.json"
+
+    @property
+    def rules_dir(self) -> LocalPath:
+        """Where ECA rule files are copied."""
+        if self.gh_scope == "project":
+            return self.root.join(*RULES_DIR)
+        return self.root / ".config" / "eca" / "rules"
+
+    @property
+    def cleanup_dirs(self) -> tuple[str, ...]:
+        """Root-relative dirs `off` removes when left empty, deepest first."""
+        return tuple(CLEANUP_DIRS) if self.gh_scope == "project" else ()
+
     @classmethod
     def project(cls, root: LocalPath, user_home: LocalPath | None = None) -> "Scope":
-        return cls(
-            root=root,
-            gh_scope="project",
-            state_file=root / STATE_FILE,
-            rules_dir=root.join(*RULES_DIR),
-            cleanup_dirs=tuple(CLEANUP_DIRS),
-            user_home=user_home,
-        )
+        return cls(root=root, gh_scope="project", user_home=user_home)
 
     @classmethod
     def home(cls, root: LocalPath) -> "Scope":
@@ -70,11 +76,4 @@ class Scope:
         `off` never prunes directories in ~: it deletes only the paths it
         recorded.
         """
-        config = root / ".config"
-        return cls(
-            root=root,
-            gh_scope="user",
-            state_file=config / "agent-profile" / "state.json",
-            rules_dir=config / "eca" / "rules",
-            cleanup_dirs=(),
-        )
+        return cls(root=root, gh_scope="user")
