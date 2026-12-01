@@ -161,6 +161,18 @@ def test_missing_gh_is_an_engine_error_with_install_hint(tmp: LocalPath) -> None
     )
 
 
+def test_missing_sed_is_not_misreported_as_missing_gh(tmp: LocalPath) -> None:
+    # noise_filter's sed is constructed inside the same try as gh: with gh
+    # present but sed gone, the error must name sed, not the gh hint.
+    fake = tmp / "gh"
+    fake.write("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    with local.env(PATH=str(tmp)):
+        with pytest.raises(EngineError) as excinfo:
+            install(FIXTURE_REPO, "skill", Scope.project(tmp))
+    assert str(excinfo.value) == f"{FIXTURE_REPO}@skill: sed not found on PATH"
+
+
 # --- stdin discipline --------------------------------------------------------
 
 

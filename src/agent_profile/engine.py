@@ -87,10 +87,16 @@ def install(repo: str, skill: str, scope: "Scope") -> str:
                 f"{repo}@{skill}: {' '.join(argv)} failed with exit code {e.retcode}"
             ) from e
         except CommandNotFound as e:
-            raise EngineError(
-                f"{repo}@{skill}: {argv[0]} not found on PATH; "
-                "install the GitHub CLI (a version with `gh skill`)"
-            ) from e
+            # The whole pipeline - gh and its noise_filter sed stage alike - is
+            # constructed inside this try, so the missing program can be any of
+            # them; name the one that actually is. (plumbum's CommandNotFound
+            # carries the program it looked up, see its processes.py.)
+            if e.program == "gh":
+                raise EngineError(
+                    f"{repo}@{skill}: gh not found on PATH; "
+                    "install the GitHub CLI (a version with `gh skill`)"
+                ) from e
+            raise EngineError(f"{repo}@{skill}: {e.program} not found on PATH") from e
     missing = [
         "/".join(parts) for parts in SKILL_ROOTS if not scope.root.join(*parts, skill).exists()
     ]
