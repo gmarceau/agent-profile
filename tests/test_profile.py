@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 import pytest
 from plumbum import LocalPath
 
@@ -111,6 +114,35 @@ def test_set_names_cannot_escape_profiles_dir(tmp: LocalPath, name: str) -> None
     _home(tmp, ok="a/b@x\n")
     with pytest.raises(ConfigError):
         load_profile(tmp, name)
+
+
+def test_profile_path_pointing_at_a_directory_raises_config_error(tmp: LocalPath) -> None:
+    home = _home(tmp, ok="a/b@x\n")
+    (home / "profiles" / "funky.profile").mkdir()
+    with pytest.raises(ConfigError) as excinfo:
+        load_profile(home, "funky")
+    assert "funky" in str(excinfo.value)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read chmod-000 files")
+def test_unreadable_profile_file_raises_config_error(tmp: LocalPath) -> None:
+    home = _home(tmp, locked="a/b@x\n")
+    os.chmod(str(home / "profiles" / "locked.profile"), 0o000)
+    with pytest.raises(ConfigError) as excinfo:
+        load_profile(home, "locked")
+    message = str(excinfo.value)
+    assert "cannot read profile 'locked'" in message
+    assert "locked.profile" in message
+
+
+def test_profile_with_invalid_utf8_raises_config_error(tmp: LocalPath) -> None:
+    home = _home(tmp)
+    Path(str(home / "profiles" / "bad.profile")).write_bytes(b"owner/repo@one\n\xff")
+    with pytest.raises(ConfigError) as excinfo:
+        load_profile(home, "bad")
+    message = str(excinfo.value)
+    assert "cannot read profile 'bad'" in message
+    assert "bad.profile" in message
 
 
 def test_config_error_is_a_cli_error() -> None:

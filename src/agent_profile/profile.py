@@ -92,4 +92,13 @@ def load_profile(home: LocalPath, name: str) -> Profile:
         raise ConfigError(
             f"unknown profile {name!r} in {home / 'profiles'}\n  available: {sets}"
         )
-    return parse_profile(name, Path(path).read_text(encoding="utf-8"), origin=str(path))
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        # Unreadable (permissions) or undecodable (bad UTF-8); cli.run only
+        # reports CLIError, so it must not escape as a traceback.
+        raise ConfigError(
+            f"cannot read profile {name!r} from {path}: "
+            f"{getattr(e, 'strerror', None) or e}"
+        ) from e
+    return parse_profile(name, text, origin=str(path))
