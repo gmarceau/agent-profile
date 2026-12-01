@@ -8,6 +8,7 @@ lists everything installed, even after a failure; `off` relies on that.
 
 import os
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -168,7 +169,26 @@ def apply_profile(
         ) from e
     finally:
         state = ProfileState(profile=name, installed=tuple(installed))
-        save_state(scope, state)
+        # sys.exc_info inside the nested except would report the save's own
+        # OSError, so the in-flight check has to happen before the save.
+        in_flight = sys.exc_info()[0]  # an error unwinding through here, else None
+        try:
+            save_state(scope, state)
+        except OSError as e:
+            if in_flight is not None:
+                # The in-flight error is what the user must see; a save failure
+                # here only shrinks what `off` will find to clean up.
+                print(
+                    f"agent-profile: warning: could not save state: {e}\n"
+                    "off may not clean everything",
+                    file=sys.stderr,
+                )
+            else:
+                raise CLIError(
+                    f"could not save {scope.state_file}: {e.strerror or e}\n"
+                    "the profile's files are installed but not recorded, so `off` will"
+                    " not remove them; fix the cause and remove them by hand"
+                ) from e
     return Activation(state=state)
 
 

@@ -9,7 +9,7 @@ from conftest import FIXTURE_REPO, project_files
 from plumbum import LocalPath
 
 from agent_profile.apply import apply_profile, _rel
-from agent_profile.errors import CLIError, ConfigError, SyncError
+from agent_profile.errors import CLIError, ConfigError, EngineError, SyncError
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
 
@@ -154,6 +154,44 @@ def test_failure_mid_copy_still_records_what_was_copied(
     state = load_state(Scope.project(project))
     assert state is not None
     assert state.installed == (*SKILLS, ".eca/rules/scope.md")
+
+
+def test_failing_save_alone_raises_cli_error(
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_profile.apply as apply_mod
+
+    def failing_save(scope: Scope, state: ProfileState) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(apply_mod, "save_state", failing_save)
+    with pytest.raises(CLIError) as excinfo:
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert "disk full" in str(excinfo.value)
+    assert STATE_FILE in str(excinfo.value)
+    assert "remove" in str(excinfo.value)
+
+
+def test_failing_save_keeps_the_in_flight_error(
+    home: LocalPath, project: LocalPath, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    import agent_profile.apply as apply_mod
+
+    def failing_save(scope: Scope, state: ProfileState) -> None:
+        raise OSError("disk full")
+
+    def engine(repo: str, skill: str, scope: Scope) -> str:
+        raise EngineError("boom")
+
+    monkeypatch.setattr(apply_mod, "save_state", failing_save)
+    with pytest.raises(SyncError) as excinfo:
+        apply_profile(Scope.project(project), home, "ambitious", engine)
+    assert "boom" in str(excinfo.value)
+    assert "agent-profile off" in str(excinfo.value)
+    err = capfd.readouterr().err
+    assert "could not save state" in err
+    assert "disk full" in err
+    assert "off may not clean everything" in err
 
 
 def test_rel_refuses_paths_outside_the_root(project: LocalPath) -> None:
