@@ -5,6 +5,9 @@ inside the scope root (the project, or ~).
 """
 
 import json
+import os
+import tempfile
+from contextlib import suppress
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
@@ -57,5 +60,15 @@ def load_state(scope: Scope) -> ProfileState | None:
 
 
 def save_state(scope: Scope, state: ProfileState) -> None:
-    scope.state_file.dirname.mkdir()
-    scope.state_file.write(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    dirname = scope.state_file.dirname
+    dirname.mkdir()
+    payload = (state.model_dump_json(indent=2) + "\n").encode("utf-8")
+    fd, tmp = tempfile.mkstemp(dir=str(dirname), prefix=STATE_FILE, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        os.replace(tmp, str(scope.state_file))
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise

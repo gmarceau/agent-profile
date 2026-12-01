@@ -47,6 +47,41 @@ def test_save_then_load_round_trips_non_ascii_names(tmp: LocalPath) -> None:
     assert load_state(Scope.project(tmp)) == state
 
 
+def test_save_writes_a_temp_file_then_replaces_it(tmp: LocalPath) -> None:
+    state = ProfileState(profile="main", installed=(".agents/skills/a", ".eca/rules/b.md"))
+    save_state(Scope.project(tmp), state)
+    assert load_state(Scope.project(tmp)) == state
+    assert sorted(f.name for f in tmp.list()) == [STATE_FILE]
+
+
+def test_save_overwrites_an_existing_state_file(tmp: LocalPath) -> None:
+    save_state(Scope.project(tmp), ProfileState(profile="old"))
+    new = ProfileState(profile="new", installed=(".eca/rules/b.md",))
+    save_state(Scope.project(tmp), new)
+    assert load_state(Scope.project(tmp)) == new
+    assert sorted(f.name for f in tmp.list()) == [STATE_FILE]
+
+
+def test_failed_save_removes_the_temp_file(
+    tmp: LocalPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = ProfileState(profile="main")
+    seen: dict[str, str] = {}
+
+    def failing_replace(src: str, dst: str) -> None:
+        seen["src"] = src
+        seen["dst"] = dst
+        raise OSError("boom")
+
+    monkeypatch.setattr("os.replace", failing_replace)
+    with pytest.raises(OSError):
+        save_state(Scope.project(tmp), state)
+    assert seen["dst"] == str(tmp / STATE_FILE)
+    assert seen["src"] != seen["dst"]
+    assert [f.name for f in tmp.list()] == []
+    assert not (tmp / STATE_FILE).exists()
+
+
 def test_loads_raw_utf8_bytes_without_mojibake(tmp: LocalPath) -> None:
     payload = {**VALID, "profile": "précis", "installed": [".agents/skills/café"]}
     (tmp / STATE_FILE).write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
