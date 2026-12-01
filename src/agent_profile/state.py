@@ -42,7 +42,7 @@ def load_state(scope: Scope) -> ProfileState | None:
         return None
     cleanup = f"\n  remove what it installed by hand, then delete {path}"
     try:
-        data = json.loads(path.read())
+        data = json.loads(path.read(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise StateError(f"{path}: malformed state file: {e}{cleanup}") from e
     version = data.get("version") if isinstance(data, dict) else None
@@ -58,4 +58,4 @@ def load_state(scope: Scope) -> ProfileState | None:
 
 def save_state(scope: Scope, state: ProfileState) -> None:
     scope.state_file.dirname.mkdir()
-    scope.state_file.write(state.model_dump_json(indent=2) + "\n")
+    scope.state_file.write(state.model_dump_json(indent=2) + "\n", encoding="utf-8")

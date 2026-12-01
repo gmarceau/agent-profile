@@ -38,6 +38,23 @@ def test_save_then_load_round_trips(tmp: LocalPath) -> None:
     assert load_state(Scope.project(tmp)) == state
 
 
+def test_save_then_load_round_trips_non_ascii_names(tmp: LocalPath) -> None:
+    installed = (".agents/skills/café", ".claude/skills/日本語", ".eca/rules/naïve.md")
+    state = ProfileState(profile="précis", installed=installed)
+    save_state(Scope.project(tmp), state)
+    raw = (tmp / STATE_FILE).read(mode="rb")
+    assert raw == (state.model_dump_json(indent=2) + "\n").encode("utf-8")
+    assert load_state(Scope.project(tmp)) == state
+
+
+def test_loads_raw_utf8_bytes_without_mojibake(tmp: LocalPath) -> None:
+    payload = {**VALID, "profile": "précis", "installed": [".agents/skills/café"]}
+    (tmp / STATE_FILE).write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    assert load_state(Scope.project(tmp)) == ProfileState(
+        profile="précis", installed=(".agents/skills/café",)
+    )
+
+
 def test_state_is_frozen() -> None:
     state = ProfileState(profile="x")
     with pytest.raises(Exception):
