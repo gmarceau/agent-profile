@@ -62,6 +62,24 @@ def test_pinned_install_records_the_sha(repo: LocalPath, capfd: pytest.CaptureFi
     assert not re.search(r"Using ref", out)
 
 
+def test_exact_path_tokens_install_their_dir(repo: LocalPath) -> None:
+    """gh's exact-path argument forms, the way a profile would name them:
+    a dir-style path, and a `.../SKILL.md` path (its enclosing dir)."""
+    assert (
+        install("anthropics/skills", "skills/skill-creator", Scope.project(repo))
+        == "skill-creator"
+    )
+    assert (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").is_file()
+
+
+def test_a_skill_md_path_token_installs_its_dir(repo: LocalPath) -> None:
+    assert (
+        install("anthropics/skills", "skills/skill-creator/SKILL.md", Scope.project(repo))
+        == "skill-creator"
+    )
+    assert (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").is_file()
+
+
 def test_bogus_pin_is_an_engine_error_naming_the_pinned_source(repo: LocalPath) -> None:
     with pytest.raises(EngineError) as excinfo:
         install("anthropics/skills", "skill-creator", Scope.project(repo), "0123456789abc")

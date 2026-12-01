@@ -87,6 +87,12 @@ def install(repo: str, skill: str, scope: "Scope", ref: str | None = None) -> st
     retcode; plumbum verifies every pipeline stage, which in practice means it
     raises as soon as gh fails (sed cannot fail: it always exits 0)."""
     source = f"{repo}@{skill}#{ref}" if ref is not None else f"{repo}@{skill}"
+    # gh installs into a dir named after SKILL.md's frontmatter `name`; profiles
+    # keep that equal to the in-repo skill dir, and a `.../SKILL.md` path
+    # targets its enclosing dir. Same rule as profile.ProfileEntry.dir_name,
+    # kept local so the engine stays decoupled from the profile module.
+    parts = skill.split("/")
+    dir_name = parts[-2] if len(parts) > 1 and parts[-1] == "SKILL.md" else parts[-1]
     for argv in commands(repo, skill, scope, ref):
         try:
             _retcode, _stdout, _stderr = pipeline(argv, scope) & TEE
@@ -106,11 +112,11 @@ def install(repo: str, skill: str, scope: "Scope", ref: str | None = None) -> st
                 ) from e
             raise EngineError(f"{source}: {e.program} not found on PATH") from e
     missing = [
-        "/".join(parts) for parts in SKILL_ROOTS if not scope.root.join(*parts, skill).exists()
+        "/".join(parts) for parts in SKILL_ROOTS if not scope.root.join(*parts, dir_name).exists()
     ]
     if missing:
         raise EngineError(
-            f"{source} did not install {skill} into {', '.join(missing)} "
+            f"{source} did not install {dir_name} into {', '.join(missing)} "
             "(gh exited 0)"
         )
-    return skill
+    return dir_name

@@ -31,6 +31,42 @@ def home(tmp: LocalPath) -> LocalPath:
     return home
 
 
+def test_namespaced_token_installs_and_records_by_dir_name(
+    home: LocalPath, project: LocalPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # gh matches a namespaced token by name and installs it under the skill's
+    # dir name; --from-local cannot resolve such a token (gh 2.102), so the
+    # engine is stood in for (see the engine-level stand-in test). activation
+    # contracts, state paths and pin keys must follow the dir name.
+    (home / "profiles" / "ns.profile").write(f"{FIXTURE_REPO}@extra/alpha\n")
+
+    def fake_install(repo: str, skill: str, scope: Scope, ref: str | None = None) -> str:
+        dir_name = skill.rsplit("/", 1)[-1]
+        for agent in (".agents", ".claude"):
+            d = scope.root.join(agent, "skills", dir_name)
+            d.mkdir()
+            d.join("SKILL.md").write("")
+        return dir_name
+
+    activation = apply_profile(Scope.project(project), home, "ns", fake_install)
+    assert activation is not None
+    state = load_state(Scope.project(project))
+    assert state is not None
+    assert state.installed == SKILLS
+    assert state.pins == ()
+
+
+def test_conflicts_key_on_the_dir_a_token_installs_into(
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
+) -> None:
+    (project / ".agents" / "skills" / "alpha").mkdir()
+    (home / "profiles" / "ns.profile").write(f"{FIXTURE_REPO}@extra/alpha\n")
+    with pytest.raises(SyncError) as excinfo:
+        apply_profile(Scope.project(project), home, "ns", engine)
+    assert ".agents/skills/alpha" in str(excinfo.value)
+    assert project_files(project) == []  # nothing reached gh
+
+
 @pytest.fixture
 def engine(real_gh: Callable[[str, str, Scope, str | None], str]) -> Callable[[str, str, Scope, str | None], str]:
     return real_gh

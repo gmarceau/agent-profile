@@ -206,19 +206,29 @@ by hand, then delete the state file.
 
 A profile lists one skill per line, and must list at least one. Blank lines
 are ignored. A `#` starts a comment when it begins a line or follows
-whitespace. Each line names a single skill from a GitHub repository, and may
-pin it to a git ref:
+whitespace. Each line names a single skill from a GitHub repository, in one
+of the forms `gh skill install` accepts for its skill argument, and may pin
+it to a git ref:
 
 ```text
-owner/repo@skill            # the skill directory <skill> in github.com/owner/repo
-owner/repo@skill#v1.2.0     # optional: pin the skill to a git ref
+owner/repo@skill                        # the skill named <skill> in github.com/owner/repo
+owner/repo@skills/prefix/skill          # or an exact in-repo path to the skill
+owner/repo@skills/prefix/skill/SKILL.md # or any path ending in SKILL.md
+owner/repo@skill#v1.2.0                 # optionally pinned to a git ref (tag, SHA, branch)
 ```
 
 No other form is accepted. A whole repository (`owner/repo`), marketplace
 skills (`@owner/skill`), npm packages and URLs are rejected, because
-`agent-profile` must know each skill's name before installing to check it
-against what is already in the project. The same skill name may appear only
-once per profile.
+`agent-profile` must know where each skill will install before checking it
+against what is already in the project. Entries whose tokens would install
+into the same directory may appear only once per profile.
+
+gh resolves the skill argument the way `gh skill install` does: a name is
+matched against the frontmatter `name` field (not the directory name), and
+when several skills share a name, gh installs the first one it finds — reach
+a specific one with an exact path. The skill installs into a directory named
+after that frontmatter `name`; keep it equal to the in-repo skill dir, which
+is what standard collections do.
 
 `#ref` pins the skill: agent-profile passes it to `gh skill install` as
 `--pin <ref>`, and gh resolves a git tag, a commit SHA or a branch name
@@ -291,6 +301,9 @@ against gh 2.102:
   so it is not a byte-for-byte copy of the original.
 - **Unpinned means latest release.** With no version, it installs from the
   latest tagged release, or from the default branch's HEAD if there is none.
+- **The skill argument takes a name or an exact path.** agent-profile passes
+  a profile's token through verbatim; gh matches a name by frontmatter and
+  resolves exact paths without a full repo traversal.
 - **`--pin` resolves a tag, a SHA or a branch.** A `#ref` in the profile is
   passed through as `--pin <ref>`.
 - **It prompts when it can.** `agent-profile` closes stdin on every call so

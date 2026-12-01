@@ -165,6 +165,37 @@ def test_profiles_are_read_from_the_users_config(
     assert project_files(project) == sorted([*_skill_files("alpha"), STATE_FILE])
 
 
+def test_a_namespaced_skill_token_installs_its_dir(
+    project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gh accepts a namespaced argument (matched by name); the profile passes
+    the token through and the summary lists the installed dir. --from-local
+    resolves bare names only (gh 2.102), so the engine is stood in for; the
+    real pass-through is covered at engine level (stand-in gh) and live."""
+    import agent_profile.cli as cli_module
+
+    _home_with(fake_home, "demo", "extra/alpha")
+
+    def fake_install(repo: str, skill: str, scope: Scope, ref: str | None = None) -> str:
+        dir_name = skill.rsplit("/", 1)[-1]
+        for agent in (".agents", ".claude"):
+            d = scope.root.join(agent, "skills", dir_name)
+            d.mkdir()
+            d.join("SKILL.md").write("")
+        return dir_name
+
+    monkeypatch.setattr(cli_module, "install", fake_install)
+    assert run(project, "demo") == 0
+    assert capfd.readouterr().out.endswith(
+        f"activated profile demo in {project}\n"
+        "installed:\n  .agents/skills/alpha\n  .claude/skills/alpha\n"
+    )
+    assert project_files(project) == sorted([*_skill_files("alpha"), STATE_FILE])
+    state = load_state(Scope.project(project))
+    assert state is not None
+    assert state.installed == (".agents/skills/alpha", ".claude/skills/alpha")
+
+
 def test_activation_in_a_home_without_profiles_says_so(
     project: LocalPath, fake_home: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:

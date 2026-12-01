@@ -127,6 +127,59 @@ def test_pipeline_runs_gh_in_the_scope_root_and_with_its_env(tmp: LocalPath) -> 
 # --- install through real gh (conftest.real_gh: fixture dir, --from-local) ---
 
 
+def test_the_skill_argument_passes_through_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Parity with `gh skill install`: whatever token a profile carries - name,
+    # namespaced name or in-repo path - gh gets it as one argv element (gh 2.102
+    # handles names and paths itself; exact paths cannot be exercised from a
+    # local dir, but are passed through just the same).
+    monkeypatch.undo()  # drop conftest's --from-local routing
+    assert commands(
+        "anthropics/skills", "skills/skill-creator", Scope.project(local.cwd.getpath())
+    ) == [
+        ["gh", "skill", "install", "anthropics/skills", "skills/skill-creator", "--agent", "universal"],
+        ["gh", "skill", "install", "anthropics/skills", "skills/skill-creator", "--agent", "claude-code"],
+    ]
+
+
+@pytest.mark.parametrize("token", ["extra/alpha", "skills/alpha/SKILL.md"])
+def test_install_verifies_and_returns_the_dir_name_a_token_names(
+    tmp: LocalPath, project: LocalPath, token: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # gh's remote matching takes a token with a slash too (namespaced name or
+    # in-repo path), but --from-local resolves bare names only (gh 2.102), so a
+    # stand-in gh plays gh's remote resolution: whatever token it is given, it
+    # creates both agents' copies of the skill's dir. The engine must verify
+    # and return the dir name - not the token - and hand the token itself to
+    # gh as one argv element.
+    fake = tmp / "gh"
+    fake.write(
+        "#!/bin/sh\n"
+        "for agent in .agents .claude; do\n"
+        '  mkdir -p "$agent/skills/alpha"\n'
+        '  printf \'name: alpha\\n\' > "$agent/skills/alpha/SKILL.md"\n'
+        "done\n"
+        'echo "Installed $4 (from fixture) in .agents/skills"\n'
+    )
+    fake.chmod(0o755)
+    with local.env(PATH=f"{tmp}:{os.environ['PATH']}"):
+        assert install(FIXTURE_REPO, token, Scope.project(project)) == "alpha"
+    out = capfd.readouterr().out
+    assert token in out  # the token reached gh as one argv element
+    assert project_files(project) == [
+        ".agents/skills/alpha/SKILL.md", ".claude/skills/alpha/SKILL.md",
+    ]
+
+
+def test_install_of_an_unresolvable_token_fails_naming_it(
+    real_gh: Callable[[str, str, Scope, str | None], str], project: LocalPath
+) -> None:
+    with pytest.raises(EngineError) as excinfo:
+        real_gh(FIXTURE_REPO, "no-such/anywhere", Scope.project(project), None)
+    assert "no-such/anywhere" in str(excinfo.value)
+
+
 def test_install_puts_the_skill_in_both_roots(
     real_gh: Callable[[str, str, Scope, str | None], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:

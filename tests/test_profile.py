@@ -86,6 +86,35 @@ def test_entry_model() -> None:
     (entry,) = parse_profile("demo", "my.org/repo_name@skill-1\n").entries
     assert entry == ProfileEntry(line=1, repo="my.org/repo_name", skill="skill-1")
     assert entry.source == "my.org/repo_name@skill-1"
+    assert entry.dir_name == "skill-1"
+
+
+@pytest.mark.parametrize(
+    ("token", "dir_name"),
+    [
+        # gh's own argument forms, passed through verbatim (gh 2.102 --help):
+        ("copilot/skill-name", "skill-name"),  # namespaced: gh matches this by name
+        ("skills/skill-name", "skill-name"),  # exact in-repo path
+        ("skills/author/skill-name", "skill-name"),  # -> dir named by frontmatter name
+        ("packages/agent-skills/code-review", "code-review"),
+        ("skills/one/twin/SKILL.md", "twin"),  # SKILL.md suffix: its enclosing dir
+        ("dot.y-bit_1/ok", "ok"),
+        ("./relative", "relative"),
+    ],
+)
+def test_the_skill_part_takes_gh_s_argument_forms(token: str, dir_name: str) -> None:
+    # Parity with `gh skill install <repo> <skill>`: the same token gh accepts,
+    # verbatim; entries derive the installed dir from its last component.
+    (entry,) = parse_profile("demo", f"owner/repo@{token}\n").entries
+    assert entry.skill == token
+    assert entry.dir_name == dir_name
+
+
+def test_entries_installing_the_same_dir_are_duplicates() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        parse_profile("demo", "a/b@prefix/twin\nc/d@twin\n")
+    message = str(excinfo.value)
+    assert "twin" in message and "line 2" in message and "line 1" in message
 
 
 @pytest.mark.parametrize(

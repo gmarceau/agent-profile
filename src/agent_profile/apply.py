@@ -116,7 +116,7 @@ def _install_skills(
     also after a failure, so the state file the caller saves lists them for
     `off`."""
     for entry in profile.entries:
-        copies = [scope.root.join(*parts, entry.skill) for parts in SKILL_ROOTS]
+        copies = [scope.root.join(*parts, entry.dir_name) for parts in SKILL_ROOTS]
         try:
             install(entry.repo, entry.skill, scope, entry.ref)
         except EngineError as e:
@@ -157,11 +157,13 @@ def apply_profile(
         revert_profile(scope, active)
 
     targets = _rule_targets(scope, home, name)
-    _check_no_conflicts(scope, [entry.skill for entry in profile.entries], targets)
+    # The checks and pins key on the dir a token installs into: gh resolves the
+    # skill argument, and the profile's token may name it by path too.
+    _check_no_conflicts(scope, [entry.dir_name for entry in profile.entries], targets)
 
     installed: list[str] = []
     pins = tuple(
-        Pin(skill=entry.skill, ref=entry.ref)
+        Pin(skill=entry.dir_name, ref=entry.ref)
         for entry in profile.entries
         if entry.ref is not None
     )
