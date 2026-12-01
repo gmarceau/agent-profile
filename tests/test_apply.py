@@ -11,7 +11,7 @@ from plumbum import LocalPath
 from agent_profile.apply import apply_profile, _rel
 from agent_profile.errors import CLIError, ConfigError, EngineError, SyncError
 from agent_profile.scope import Scope
-from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
+from agent_profile.state import STATE_FILE, Pin, ProfileState, load_state, save_state
 
 SKILLS = (".agents/skills/alpha", ".claude/skills/alpha")
 SKILL_FILES = [f"{d}/SKILL.md" for d in SKILLS]
@@ -50,6 +50,9 @@ def test_pinned_entry_passes_its_ref_to_the_engine(
 
     apply_profile(Scope.project(project), home, "pinned", spy_install)
     assert seen == ["v1.2"]
+    state = load_state(Scope.project(project))
+    assert state is not None
+    assert state.pins == (Pin(skill="alpha", ref="v1.2"),)
 
 
 def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]) -> None:
@@ -67,6 +70,7 @@ def test_state_records_installed_skills_and_rules(
     returned = activation.state
     assert load_state(Scope.project(project)) == returned
     assert returned.installed == (*SKILLS, *RULES)
+    assert returned.pins == ()
     assert project_files(project) == sorted([*SKILL_FILES, *RULES, STATE_FILE])
 
 

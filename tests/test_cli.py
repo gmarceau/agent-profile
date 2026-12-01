@@ -10,7 +10,7 @@ from plumbum import LocalPath, local
 
 from agent_profile import main
 from agent_profile.scope import Scope
-from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
+from agent_profile.state import STATE_FILE, Pin, ProfileState, load_state, save_state
 
 
 def run(project: LocalPath, *args: str) -> int:
@@ -59,6 +59,29 @@ def test_status_with_active_profile(tmp: LocalPath, capfd: pytest.CaptureFixture
     assert re.fullmatch(
         r"active profile: ambitious\ninstalled:\n"
         r"  \.agents/skills/react-best-practices\n  \.eca/rules/tdd\.md\n",
+        capfd.readouterr().out,
+    )
+
+
+def test_status_annotates_pinned_skills(tmp: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
+    save_state(
+        Scope.project(tmp),
+        ProfileState(
+            profile="ambitious",
+            installed=(
+                ".agents/skills/react-best-practices",
+                ".claude/skills/react-best-practices",
+                ".eca/rules/tdd.md",
+            ),
+            pins=(Pin(skill="react-best-practices", ref="v1.2.0"),),
+        ),
+    )
+    assert run(tmp, "status") == 0
+    assert re.fullmatch(
+        r"active profile: ambitious\ninstalled:\n"
+        r"  \.agents/skills/react-best-practices \(pinned to v1\.2\.0\)\n"
+        r"  \.claude/skills/react-best-practices \(pinned to v1\.2\.0\)\n"
+        r"  \.eca/rules/tdd\.md\n",
         capfd.readouterr().out,
     )
 

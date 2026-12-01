@@ -175,7 +175,9 @@ cleaned project.
 It then installs each skill in order and copies the rule files. Last, it
 writes the scope's state file (see [Scopes](#scopes)), holding the set's name
 and a flat list of every path it installed, relative to the root: each
-agent's copy of each skill directory, and each rule file.
+agent's copy of each skill directory, and each rule file. It also records
+the ref of every skill the profile pinned, and `status` annotates each of
+those skill dirs with `(pinned to <ref>)`.
 
 Activation stops at the first failure and exits with status 2; nothing is
 rolled back. The state file is still written, and lists everything installed
@@ -224,7 +226,9 @@ once per profile.
 `main`, and a bogus SHA, which fails with gh's own `could not resolve
 version` error). A ref may contain only `A-Z a-z 0-9 . _ / -` and cannot
 start with `-`; anything else is rejected when the profile is parsed, chiefly
-so a malformed ref is never swallowed by the comment rules. An unpinned skill
+so a malformed ref is never swallowed by the comment rules. The pin is
+recorded in the state file, and `status` annotates each pinned skill dir
+with `(pinned to <ref>)`. An unpinned skill
 is gh's choice: the repository's latest release tag, or the default branch's
 HEAD if there is none.
 

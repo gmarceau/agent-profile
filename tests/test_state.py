@@ -5,7 +5,13 @@ from plumbum import LocalPath
 
 from agent_profile.errors import CLIError, StateError
 from agent_profile.scope import Scope
-from agent_profile.state import STATE_FILE, ProfileState, load_state, save_state
+from agent_profile.state import (
+    STATE_FILE,
+    Pin,
+    ProfileState,
+    load_state,
+    save_state,
+)
 
 
 def _write(tmp: LocalPath, payload: object) -> None:
@@ -13,9 +19,10 @@ def _write(tmp: LocalPath, payload: object) -> None:
 
 
 VALID = {
-    "version": 4,
+    "version": 5,
     "profile": "ambitious",
     "installed": [".agents/skills/react", ".claude/skills/react", ".eca/rules/tdd.md"],
+    "pins": [{"skill": "react", "ref": "v1.2.0"}],
 }
 
 
@@ -28,14 +35,26 @@ def test_loads_valid_state(tmp: LocalPath) -> None:
     assert load_state(Scope.project(tmp)) == ProfileState(
         profile="ambitious",
         installed=(".agents/skills/react", ".claude/skills/react", ".eca/rules/tdd.md"),
+        pins=(Pin(skill="react", ref="v1.2.0"),),
     )
 
 
 def test_save_then_load_round_trips(tmp: LocalPath) -> None:
-    state = ProfileState(profile="main", installed=(".agents/skills/a", ".eca/rules/b.md"))
+    state = ProfileState(
+        profile="main",
+        installed=(".agents/skills/a", ".claude/skills/a", ".eca/rules/b.md"),
+        pins=(Pin(skill="a", ref="main"),),
+    )
     save_state(Scope.project(tmp), state)
-    assert json.loads((tmp / STATE_FILE).read())["version"] == 4
+    assert json.loads((tmp / STATE_FILE).read())["version"] == 5
     assert load_state(Scope.project(tmp)) == state
+
+
+def test_unpinned_activation_state_has_no_pins(tmp: LocalPath) -> None:
+    state = ProfileState(profile="main", installed=(".agents/skills/a",))
+    save_state(Scope.project(tmp), state)
+    assert load_state(Scope.project(tmp)) == state
+    assert json.loads((tmp / STATE_FILE).read())["pins"] == []
 
 
 def test_save_then_load_round_trips_non_ascii_names(tmp: LocalPath) -> None:
@@ -86,7 +105,7 @@ def test_loads_raw_utf8_bytes_without_mojibake(tmp: LocalPath) -> None:
     payload = {**VALID, "profile": "précis", "installed": [".agents/skills/café"]}
     (tmp / STATE_FILE).write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
     assert load_state(Scope.project(tmp)) == ProfileState(
-        profile="précis", installed=(".agents/skills/café",)
+        profile="précis", installed=(".agents/skills/café",), pins=(Pin(skill="react", ref="v1.2.0"),)
     )
 
 
@@ -102,6 +121,9 @@ def test_state_is_frozen() -> None:
         {**VALID, "unexpected": 1},  # typo'd / unknown key
         {**VALID, "profile": ""},
         {**VALID, "installed": "not-a-list"},
+        {**VALID, "pins": "not-a-list"},
+        {**VALID, "pins": [{"skill": "react"}]},  # a pin without its ref
+        {**VALID, "pins": [{"ref": "v1.2.0"}]},  # a pin without its skill
         {k: v for k, v in VALID.items() if k != "profile"},
         {**VALID, "installed": ["/etc/passwd"]},  # absolute path
         {**VALID, "installed": ["../outside.md"]},  # escapes the project
@@ -117,7 +139,7 @@ def test_rejects_malformed_state(tmp: LocalPath, payload: object) -> None:
         load_state(Scope.project(tmp))
 
 
-@pytest.mark.parametrize("version", [3, 1, 99, None, "4"])
+@pytest.mark.parametrize("version", [4, 3, 1, 99, None, "5"])
 def test_rejects_unknown_version_with_cleanup_hint(tmp: LocalPath, version: object) -> None:
     payload = {**VALID, "version": version}
     if version is None:

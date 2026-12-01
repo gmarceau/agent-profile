@@ -18,7 +18,7 @@ from agent_profile.engine import SKILL_ROOTS
 from agent_profile.errors import CLIError, EngineError, SyncError
 from agent_profile.profile import Profile, load_profile
 from agent_profile.scope import Scope
-from agent_profile.state import ProfileState, load_state, save_state
+from agent_profile.state import Pin, ProfileState, load_state, save_state
 
 
 def _copy_file(src: LocalPath, dst: LocalPath) -> None:
@@ -160,6 +160,11 @@ def apply_profile(
     _check_no_conflicts(scope, [entry.skill for entry in profile.entries], targets)
 
     installed: list[str] = []
+    pins = tuple(
+        Pin(skill=entry.skill, ref=entry.ref)
+        for entry in profile.entries
+        if entry.ref is not None
+    )
     try:
         _install_skills(scope, profile, install, installed)
         _install_rules(scope, targets, installed)
@@ -168,7 +173,7 @@ def apply_profile(
             f"activation failed: {e}\nrun `agent-profile off` to remove what was installed"
         ) from e
     finally:
-        state = ProfileState(profile=name, installed=tuple(installed))
+        state = ProfileState(profile=name, installed=tuple(installed), pins=pins)
         # sys.exc_info inside the nested except would report the save's own
         # OSError, so the in-flight check has to happen before the save.
         in_flight = sys.exc_info()[0]  # an error unwinding through here, else None

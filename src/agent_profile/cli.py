@@ -66,8 +66,17 @@ class AgentProfile(cli.Application):
         _print_state(state)
 
 
+def _installed_line(path: str, pins: dict[str, str]) -> str:
+    """`installed:` listing entry: the relative path, with each skill dir whose
+    skill the profile pinned annotated with its ref (rule files are never)."""
+    parts = path.split("/")
+    ref = pins.get(parts[-1]) if len(parts) > 1 and parts[-2] == "skills" else None
+    return f"  {path}" if ref is None else f"  {path} (pinned to {ref})"
+
+
 def _print_state(state: ProfileState) -> None:
-    print("installed:" + "".join(f"\n  {p}" for p in state.installed))
+    pins = {pin.skill: pin.ref for pin in state.pins}
+    print("installed:" + "".join(f"\n{_installed_line(path, pins)}" for path in state.installed))
 
 
 def _root(sub: cli.Application) -> AgentProfile:

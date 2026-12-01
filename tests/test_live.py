@@ -1,5 +1,6 @@
 """Real network + gh smoke tests. Deselected by default; run with `task live`."""
 
+import json
 import re
 
 import pytest
@@ -72,14 +73,16 @@ def test_bogus_pin_is_an_engine_error_naming_the_pinned_source(repo: LocalPath) 
 def test_global_activate_and_off_with_a_fake_home(
     tmp: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """-g end to end against GitHub: gh's login lives under HOME, so the fake
-    HOME gets the real token through GH_TOKEN."""
+    """-g end to end against GitHub, with the profile pinned to a ref: gh's
+    login lives under HOME, so the fake HOME gets the real token through
+    GH_TOKEN. Pins reach both gh (--pin) and the state file, and status
+    annotates them."""
     token = local["gh"]("auth", "token").strip()
     fake = tmp / "fakehome"
     fake.mkdir()
     profiles = fake / ".config" / "agent-profile" / "profiles"
     profiles.mkdir()
-    (profiles / "one.profile").write("anthropics/skills@skill-creator\n")
+    (profiles / "one.profile").write(f"anthropics/skills@skill-creator#{PIN_SHA}\n")
     with local.env(HOME=str(fake), GH_TOKEN=token):
         assert main(["agent-profile", "-g", "one"]) == 0
         # gh's verdicts flow through as they are printed; the filtered stdout
@@ -87,14 +90,20 @@ def test_global_activate_and_off_with_a_fake_home(
         captured = capfd.readouterr()
         assert captured.out.endswith(
             f"activated profile one in {fake}\n"
-            "installed:\n  .agents/skills/skill-creator\n  .claude/skills/skill-creator\n"
+            "installed:\n"
+            f"  .agents/skills/skill-creator (pinned to {PIN_SHA})\n"
+            f"  .claude/skills/skill-creator (pinned to {PIN_SHA})\n"
         )
         assert len(captured.out.splitlines()) <= 8  # 2 gh verdicts + 4 summary lines
         assert not re.search(r"Using ref|not verified|gh skill preview", captured.out)
         assert not captured.err
         for root in (".agents", ".claude"):
             assert (fake / root / "skills" / "skill-creator" / "SKILL.md").is_file()
-        assert (fake / ".config" / "agent-profile" / "state.json").is_file()
+        state_path = fake / ".config" / "agent-profile" / "state.json"
+        assert state_path.is_file()
+        assert json.loads(state_path.read())["pins"] == [
+            {"skill": "skill-creator", "ref": PIN_SHA}
+        ]
 
         assert main(["agent-profile", "-g", "off"]) == 0
         assert capfd.readouterr().out == f"removed profile one from {fake}\n"

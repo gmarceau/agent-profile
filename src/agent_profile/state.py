@@ -1,7 +1,8 @@
 """The per-scope state file: a record of exactly what agent-profile installed.
 
 `off` deletes only what is listed here, so every path is validated to stay
-inside the scope root (the project, or ~).
+inside the scope root (the project, or ~). The pins of the profile that was
+activated are recorded too (skill -> ref), so `status` can show them.
 """
 
 import json
@@ -15,8 +16,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from agent_profile.errors import StateError
 from agent_profile.scope import STATE_FILE, Scope
 
-__all__ = ["STATE_FILE", "ProfileState", "load_state", "save_state"]
-VERSION: Literal[4] = 4
+__all__ = ["STATE_FILE", "Pin", "ProfileState", "load_state", "save_state"]
+VERSION: Literal[5] = 5
 
 
 def _inside_project(value: str) -> str:
@@ -29,13 +30,23 @@ def _inside_project(value: str) -> str:
 ProjectPath = Annotated[str, AfterValidator(_inside_project)]
 
 
+class Pin(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    skill: str = Field(min_length=1)
+    ref: str = Field(min_length=1)
+    """A profile entry activated pinned to git `ref`; unique per skill."""
+
+
 class ProfileState(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    version: Literal[4] = VERSION
+    version: Literal[5] = VERSION
     profile: str = Field(min_length=1)
     installed: tuple[ProjectPath, ...] = ()
     """Every skill dir copy and rule file agent-profile installed, relative to the scope root."""
+    pins: tuple[Pin, ...] = ()
+    """The entries of the activated profile that carry a `#ref`, one per skill."""
 
 
 def load_state(scope: Scope) -> ProfileState | None:
