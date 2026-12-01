@@ -30,6 +30,10 @@ never fetches skills itself, and it never writes a skill into an agent's
 directory itself. See [gh skill notes](#gh-skill-notes) for the behaviours
 `agent-profile` relies on.
 
+A feature comparison of `gh skill` with Vercel's `npx skills` is recorded in
+bead `agent-2pa` (`bd show agent-2pa`); the `gh skill` half is checked, the
+`npx skills` half is from memory and unverified.
+
 ### Scopes
 
 `agent-profile` works in one of two scopes, and each scope has its own active
