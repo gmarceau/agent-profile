@@ -11,8 +11,23 @@ from plumbum.commands import ProcessExecutionError
 from agent_profile.engine import SKILL_ROOTS
 
 STATE_FILE = ".agent-profile.json"
+"""The project state file, at the scope root. The home scope keeps `state.json`
+inside CONFIG_DIR instead: same role, different name (deliberate; README's
+scope table)."""
 
 RULES_DIR = (".eca", "rules")
+"""ECA's rules dir under a project root. The home scope nests it under .config
+with a dotless eca instead (see HOME_RULES_DIR)."""
+
+CONFIG_DIR = (".config", "agent-profile")
+"""agent-profile's config dir under $HOME. profile.py spells this same
+directory as the `~` string PROFILE_HOME, which the CLI expands against the
+current env."""
+
+HOME_RULES_DIR = (".config", "eca", "rules")
+"""ECA's global rules dir under $HOME, as ECA itself finds it. Diverges from
+RULES_DIR on purpose: under .config ECA's own sliver is dotless (`eca`, not
+`.eca`)."""
 
 CLEANUP_DIRS = sorted(
     {
@@ -50,14 +65,14 @@ class Scope:
     def state_file(self) -> LocalPath:
         if self.gh_scope == "project":
             return self.root / STATE_FILE
-        return self.root / ".config" / "agent-profile" / "state.json"
+        return self.root.join(*CONFIG_DIR, "state.json")
 
     @property
     def rules_dir(self) -> LocalPath:
         """Where ECA rule files are copied."""
         if self.gh_scope == "project":
             return self.root.join(*RULES_DIR)
-        return self.root / ".config" / "eca" / "rules"
+        return self.root.join(*HOME_RULES_DIR)
 
     @property
     def cleanup_dirs(self) -> tuple[str, ...]:
