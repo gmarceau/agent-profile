@@ -16,6 +16,8 @@ from agent_profile.engine import (
     install,
     noise_filter,
     pipeline,
+    update,
+    update_command,
 )
 from agent_profile.scope import Scope
 from agent_profile.errors import EngineError
@@ -122,6 +124,44 @@ def test_pipeline_runs_gh_in_the_scope_root_and_with_its_env(tmp: LocalPath) -> 
     ) & TEE
     assert (tmp / "cwd.txt").read_text().strip() == str(tmp / "home")
     assert (tmp / "home.txt").read_text().strip() == str(tmp / "home")
+
+
+def test_update_command_names_the_skills_then_the_flags() -> None:
+    assert update_command(("alpha", "beta"), ("--all", "--force")) == [
+        "gh", "skill", "update", "alpha", "beta", "--all", "--force",
+    ]
+
+
+def _fake_gh_on_path(tmp: LocalPath, retcode: int) -> LocalPath:
+    """A stand-in gh on PATH recording its argv, cwd and HOME."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    fake.write(
+        f'#!/bin/sh\necho "$@" > {tmp}/argv.txt\npwd > {tmp}/cwd.txt\n'
+        f"echo $HOME > {tmp}/home.txt\nexit {retcode}\n"
+    )
+    fake.chmod(0o755)
+    return bin_dir
+
+
+def test_update_runs_gh_in_the_scope_and_returns_its_exit_code(tmp: LocalPath) -> None:
+    bin_dir = _fake_gh_on_path(tmp, 3)
+    (tmp / "home").mkdir()
+    with local.env(PATH=f"{bin_dir}:{local.env['PATH']}"):
+        assert update(Scope.project(tmp), ("alpha",), ("--dry-run",)) == 3
+        assert (tmp / "argv.txt").read().strip() == "skill update alpha --dry-run"
+        assert (tmp / "cwd.txt").read().strip() == str(tmp)
+        assert update(Scope.home(tmp / "home"), ("alpha",), ()) == 3
+        assert (tmp / "cwd.txt").read().strip() == str(tmp / "home")
+        assert (tmp / "home.txt").read().strip() == str(tmp / "home")
+
+
+def test_update_without_gh_on_path_says_so(tmp: LocalPath) -> None:
+    with local.env(PATH=str(tmp)):
+        with pytest.raises(EngineError) as excinfo:
+            update(Scope.project(tmp), ("alpha",), ())
+    assert "gh not found on PATH" in str(excinfo.value)
 
 
 # --- install through real gh (conftest.real_gh: fixture dir, --from-local) ---

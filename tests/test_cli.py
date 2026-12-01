@@ -8,6 +8,7 @@ import pytest
 from conftest import FIXTURE_DIR, FIXTURE_REPO, project_files
 from plumbum import LocalPath, local
 
+from agent_profile import cli as cli_module
 from agent_profile import main
 from agent_profile.scope import Scope
 from agent_profile.state import STATE_FILE, Pin, ProfileState, load_state, save_state
@@ -438,3 +439,90 @@ def test_project_activation_refuses_a_skill_already_in_home(
         "(~/.claude/skills/alpha); remove it from one of the sets\n"
     )
     assert project_files(project) == []
+
+
+# --- update -------------------------------------------------------------------
+
+
+@pytest.fixture
+def gh_updates(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Scope, tuple[str, ...], tuple[str, ...]]]:
+    """Stand-in for engine.update: records each call and exits 0."""
+    calls: list[tuple[Scope, tuple[str, ...], tuple[str, ...]]] = []
+
+    def fake(scope: Scope, skills: tuple[str, ...], flags: tuple[str, ...]) -> int:
+        calls.append((scope, skills, flags))
+        return 0
+
+    monkeypatch.setattr(cli_module, "gh_update", fake)
+    return calls
+
+
+def test_update_without_a_profile_says_so(
+    project: LocalPath, gh_updates: list[object], capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert run(project, "update") == 0
+    assert capfd.readouterr().out == "no profile active\n"
+    assert gh_updates == []
+
+
+def test_update_syncs_then_hands_the_kept_skills_and_flags_to_gh(
+    project: LocalPath,
+    fake_home: LocalPath,
+    gh_updates: list[tuple[Scope, tuple[str, ...], tuple[str, ...]]],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _home_with(fake_home, "demo", "alpha")
+    assert run(project, "demo") == 0
+    _home_with(fake_home, "demo", "alpha beta")
+    capfd.readouterr()
+    assert run(project, "update", "--all", "--force") == 0
+    out = capfd.readouterr().out
+    assert re.search(rf"(?m)^installed {FIXTURE_REPO}@beta$", out)
+    assert out.endswith(
+        f"updated profile demo in {project}\ninstalled:\n"
+        "  .agents/skills/alpha\n  .claude/skills/alpha\n"
+        "  .agents/skills/beta\n  .claude/skills/beta\n"
+    )
+    ((scope, skills, flags),) = gh_updates
+    assert (scope.root, skills, flags) == (project, ("alpha",), ("--all", "--force"))
+
+
+def test_update_returns_gh_s_exit_code(
+    project: LocalPath, fake_home: LocalPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_with(fake_home, "demo", "alpha")
+    assert run(project, "demo") == 0
+    monkeypatch.setattr(cli_module, "gh_update", lambda scope, skills, flags: 1)
+    assert run(project, "update") == 1
+
+
+def test_update_dry_run_prints_the_plan_and_asks_gh_for_a_dry_run(
+    project: LocalPath,
+    fake_home: LocalPath,
+    gh_updates: list[tuple[Scope, tuple[str, ...], tuple[str, ...]]],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _home_with(fake_home, "demo", "alpha beta")
+    assert run(project, "demo") == 0
+    _home_with(fake_home, "demo", "alpha")
+    capfd.readouterr()
+    before = project_files(project)
+    assert run(project, "update", "--dry-run", "alpha", "beta") == 0
+    assert capfd.readouterr().out == (
+        "would remove .agents/skills/beta\nwould remove .claude/skills/beta\n"
+    )
+    assert project_files(project) == before
+    ((_scope, skills, flags),) = gh_updates
+    assert (skills, flags) == (("alpha",), ("--dry-run",))
+
+
+def test_update_with_nothing_left_to_update_skips_gh(
+    project: LocalPath,
+    fake_home: LocalPath,
+    gh_updates: list[object],
+) -> None:
+    home = _home_with(fake_home, "demo", "alpha beta")
+    assert run(project, "demo") == 0
+    (home / "profiles" / "demo.profile").write(f"{FIXTURE_REPO}@alpha\n")
+    assert run(project, "update", "beta") == 0
+    assert gh_updates == []

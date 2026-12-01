@@ -120,3 +120,28 @@ def install(repo: str, skill: str, scope: "Scope", ref: str | None = None) -> st
             "(gh exited 0)"
         )
     return dir_name
+
+
+def update_command(skills: Sequence[str], flags: Sequence[str]) -> list[str]:
+    """The `gh skill update` argv for `update`."""
+    return ["gh", "skill", "update", *skills, *flags]
+
+
+def update(scope: "Scope", skills: Sequence[str], flags: Sequence[str]) -> int:
+    """Run `gh skill update <skills> <flags>` in `scope`; return gh's exit code.
+
+    One call covers every agent root (gh scans them all). The skill names are
+    always given: in project scope gh also scans the user's home, which the
+    names keep out. Unlike install, gh keeps the terminal and its output is
+    unfiltered: it prompts for confirmation unless --all, exactly as when run
+    by hand. Home scope sets HOME to the scope root, as install does."""
+    argv = update_command(skills, flags)
+    extra_env = {"HOME": str(scope.root)} if scope.gh_scope == "user" else {}
+    try:
+        gh = local[argv[0]].with_cwd(scope.root).with_env(**extra_env)[tuple(argv[1:])]
+    except CommandNotFound as e:
+        raise EngineError(
+            "gh not found on PATH; install the GitHub CLI (a version with `gh skill`)"
+        ) from e
+    retcode, _stdout, _stderr = gh.run(retcode=None, stdin=None, stdout=None, stderr=None)
+    return int(retcode)

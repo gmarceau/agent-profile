@@ -105,6 +105,9 @@ agent-profile                   # show the active set and what it installed
 agent-profile <set>             # activate a set: install its skills and rules
 agent-profile status            # show the active set and what it installed
 agent-profile off               # remove everything the active set installed
+agent-profile update [<skill>...] [--all] [--dry-run] [--force]
+                                # sync the active set with its profile, then
+                                # `gh skill update` its skills (see Update)
 agent-profile -C <dir> <cmd>    # run against another project directory
 agent-profile -g <cmd>          # run against the home scope ($HOME)
 ```
@@ -197,6 +200,29 @@ run it again: it picks up where it left off.
 Installed skills and rules are copies, not meant to be edited in place: `off`
 deletes them whatever they contain. Keep your changes elsewhere (for example
 in your own skill repository).
+
+### Update
+
+`update` refreshes the active set in place, in two steps:
+
+1. It syncs the set with its profile file and rules dir: skills added to the
+   profile are installed, skills dropped from it are removed, a skill whose
+   `#ref` pin changed is reinstalled, and rule files are copied (new or
+   changed) or removed (dropped). As in activation, the conflict checks run
+   before anything is touched, and the state file is updated even after a
+   failure.
+2. It runs `gh skill update` on the skills it left in place, with the same
+   flags: gh compares each skill with its repository and re-downloads the
+   ones that changed. Its interface is gh's own
+   ([`gh skill update`](https://cli.github.com/manual/gh_skill_update)): it
+   asks for confirmation unless `--all`, `--force` re-downloads even
+   up-to-date skills, and `--dry-run` only reports. `-g`/`-C` take the place
+   of gh's `--dir`. `--unpin` is left out: pins come from the profile file,
+   so edit the `#ref` there and run `update`. `update` exits with gh's exit
+   code.
+
+With skill names, both steps only touch those skills, and rules are left
+alone. With `--dry-run`, step 1 prints what it would do and changes nothing.
 
 The state file has a format version. If it was written by an older
 `agent-profile`, every command refuses to touch it: remove the files it lists

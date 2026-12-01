@@ -5,9 +5,11 @@ from plumbum import LocalPath, cli, local
 
 from agent_profile.apply import apply_profile, revert_profile
 from agent_profile.engine import install
+from agent_profile.engine import update as gh_update
 from agent_profile.errors import CLIError
 from agent_profile.scope import Scope, profile_home, project_root
 from agent_profile.state import ProfileState, load_state
+from agent_profile.update import update_profile
 
 
 class AgentProfile(cli.Application):
@@ -116,6 +118,32 @@ class Off(cli.Application):
         revert_profile(scope, state)
         print(f"removed profile {state.profile} from {scope.root}")
         return 0
+
+
+@AgentProfile.subcommand("update")
+class Update(cli.Application):
+    """Sync the active set with its profile, then `gh skill update` its skills"""
+
+    all = cli.Flag("--all", help="Update all skills without prompting")
+    dry_run = cli.Flag("--dry-run", help="Report what would change without modifying files")
+    force = cli.Flag("--force", help="Re-download even if already up to date")
+
+    def main(self, *skills: str) -> int:
+        """Without skill names, everything in the set; with names, only those skills."""
+        scope = _root(self).scope
+        if load_state(scope) is None:
+            print("no profile active")
+            return 0
+        result = update_profile(scope, profile_home(), skills, self.dry_run, install)
+        for line in result.lines:
+            print(line)
+        if not self.dry_run:
+            print(f"updated profile {result.state.profile} in {scope.root}")
+            _print_state(result.state)
+        if not result.keep:
+            return 0
+        flags = [("--all", self.all), ("--dry-run", self.dry_run), ("--force", self.force)]
+        return gh_update(scope, result.keep, tuple(flag for flag, on in flags if on))
 
 
 def run(argv: Sequence[str] | None = None) -> int:
