@@ -37,12 +37,12 @@ def home(tmp: LocalPath) -> LocalPath:
 
 
 @pytest.fixture
-def engine(real_gh: Callable[[str, str, Scope], str]) -> Callable[[str, str, Scope], str]:
+def engine(real_gh: Callable[[str, str, Scope, str | None], str]) -> Callable[[str, str, Scope, str | None], str]:
     return real_gh
 
 
 def test_installs_each_entry_in_order_for_each_agent(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     apply_profile(Scope.project(project), home, "demo", engine)
     assert _gh_installs(capfd.readouterr().out) == [
@@ -51,7 +51,7 @@ def test_installs_each_entry_in_order_for_each_agent(
 
 
 def test_state_records_installed_skills_and_dirs(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "demo", engine)
     assert activation is not None
@@ -66,7 +66,7 @@ def test_state_records_installed_skills_and_dirs(
 
 
 def test_bad_skill_stops_names_source_and_records_what_installed(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (home / "profiles" / "demo.profile").write(PROFILE.replace("@beta", "@nope"))
     with pytest.raises(SyncError) as excinfo:
@@ -89,7 +89,7 @@ def test_bad_skill_stops_names_source_and_records_what_installed(
 
 
 def test_bad_first_entry_still_writes_state(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (home / "profiles" / "demo.profile").write(PROFILE.replace("@alpha", "@nope"))
     with pytest.raises(SyncError):
@@ -102,7 +102,7 @@ def test_bad_first_entry_still_writes_state(
 
 
 def test_rule_conflict_aborts_before_any_install(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (project / ".eca" / "rules").mkdir()
     (project / ".eca" / "rules" / "scope.md").write("mine\n")
@@ -120,7 +120,7 @@ def test_rule_conflict_aborts_before_any_install(
 def test_skill_collision_aborts_before_any_install(
     home: LocalPath,
     project: LocalPath,
-    engine: Callable[[str, str, Scope], str],
+    engine: Callable[[str, str, Scope, str | None], str],
     roots: tuple[str, ...],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -138,7 +138,7 @@ def test_skill_collision_aborts_before_any_install(
 
 
 def test_skill_and_rule_conflicts_are_listed_together(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     (project / ".claude" / "skills" / "alpha").mkdir()
     (project / ".agents" / "skills" / "gamma").mkdir()

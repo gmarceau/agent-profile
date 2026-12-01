@@ -48,7 +48,7 @@ def scope(fake_home: LocalPath) -> Scope:
 
 
 def test_installs_into_home_and_records_home_relative_state(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(scope, home, "demo", real_gh)
     assert activation is not None
@@ -61,7 +61,7 @@ RULES = (".config/eca/rules/scope.md", ".config/eca/rules/tests.md")
 
 
 def test_rules_go_into_the_eca_global_rules_dir(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(scope, home, "demo", real_gh)
     assert activation is not None
@@ -73,7 +73,7 @@ def test_rules_go_into_the_eca_global_rules_dir(
 
 
 def test_existing_home_rule_is_a_conflict(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (fake_home / ".config" / "eca" / "rules").mkdir()
     (fake_home / RULES[1]).write("mine\n")
@@ -85,7 +85,7 @@ def test_existing_home_rule_is_a_conflict(
 
 
 def test_off_deletes_rules_but_keeps_the_rules_dir_and_other_rules(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(scope, home, "demo", real_gh)
     assert activation is not None
@@ -97,7 +97,7 @@ def test_off_deletes_rules_but_keeps_the_rules_dir_and_other_rules(
 
 
 def test_existing_home_skill_is_a_conflict(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (fake_home / ".agents" / "skills" / "alpha").mkdir()
     (fake_home / ".agents" / "skills" / "alpha" / "SKILL.md").write("mine\n")
@@ -108,7 +108,7 @@ def test_existing_home_skill_is_a_conflict(
 
 
 def test_off_deletes_recorded_paths_and_keeps_skill_dirs_even_when_empty(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(scope, home, "demo", real_gh)
     assert activation is not None
@@ -122,7 +122,7 @@ def test_off_deletes_recorded_paths_and_keeps_skill_dirs_even_when_empty(
 
 
 def test_off_leaves_unrecorded_home_skills_alone(
-    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(scope, home, "demo", real_gh)
     assert activation is not None
@@ -133,7 +133,7 @@ def test_off_leaves_unrecorded_home_skills_alone(
 
 
 def test_project_and_home_states_are_independent(
-    home: LocalPath, fake_home: LocalPath, project: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, project: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (home / "profiles" / "other.profile").write(f"{FIXTURE_REPO}@beta\n")
     pscope = Scope.project(project)
@@ -169,7 +169,7 @@ def _duplicate(skill: str, *paths: str) -> str:
 
 @pytest.mark.parametrize("root", [".agents/skills", ".claude/skills"])
 def test_project_set_refuses_a_skill_already_in_home(
-    home: LocalPath, fake_home: LocalPath, project: LocalPath, root: str, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, project: LocalPath, root: str, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     _home_skill(fake_home, root, "alpha")
     pscope = Scope.project(project, user_home=fake_home)
@@ -181,7 +181,7 @@ def test_project_set_refuses_a_skill_already_in_home(
 
 
 def test_duplicates_are_listed_together_with_project_conflicts(
-    home: LocalPath, fake_home: LocalPath, project: LocalPath, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, project: LocalPath, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (home / "profiles" / "demo.profile").write(
         "".join(f"{FIXTURE_REPO}@{s}\n" for s in ("alpha", "beta", "gamma"))
@@ -203,7 +203,7 @@ def test_duplicates_are_listed_together_with_project_conflicts(
 
 
 def test_a_project_rooted_at_home_does_not_see_its_own_files_as_duplicates(
-    home: LocalPath, fake_home: LocalPath, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     pscope = Scope.project(fake_home, user_home=fake_home)
     _home_skill(fake_home, ".agents/skills", "alpha")
@@ -219,7 +219,7 @@ def test_a_project_rooted_at_home_does_not_see_its_own_files_as_duplicates(
 
 
 def test_home_activation_does_not_look_at_projects(
-    home: LocalPath, fake_home: LocalPath, project: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope], str]
+    home: LocalPath, fake_home: LocalPath, project: LocalPath, scope: Scope, real_gh: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     assert apply_profile(Scope.project(project, user_home=fake_home), home, "demo", real_gh)
     assert apply_profile(scope, home, "demo", real_gh) is not None

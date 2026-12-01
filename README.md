@@ -204,10 +204,12 @@ by hand, then delete the state file.
 
 A profile lists one skill per line, and must list at least one. Blank lines
 are ignored. A `#` starts a comment when it begins a line or follows
-whitespace. Each line names a single skill from a GitHub repository:
+whitespace. Each line names a single skill from a GitHub repository, and may
+pin it to a git ref:
 
 ```text
 owner/repo@skill            # the skill directory <skill> in github.com/owner/repo
+owner/repo@skill#v1.2.0     # optional: pin the skill to a git ref
 ```
 
 No other form is accepted. A whole repository (`owner/repo`), marketplace
@@ -216,11 +218,15 @@ skills (`@owner/skill`), npm packages and URLs are rejected, because
 against what is already in the project. The same skill name may appear only
 once per profile.
 
-Git refs and versions such as `owner/repo@skill#branch` are rejected too:
-`agent-profile` does not pass them through yet (tracked in `dotfiles-83w.3`).
-Every skill is therefore unpinned, so `gh skill` installs it from the
-repository's latest release tag, or from the default branch's HEAD if the
-repository has no releases.
+`#ref` pins the skill: agent-profile passes it to `gh skill install` as
+`--pin <ref>`, and gh resolves a git tag, a commit SHA or a branch name
+(checked against gh 2.102 with a full commit SHA, the default branch name
+`main`, and a bogus SHA, which fails with gh's own `could not resolve
+version` error). A ref may contain only `A-Z a-z 0-9 . _ / -` and cannot
+start with `-`; anything else is rejected when the profile is parsed, chiefly
+so a malformed ref is never swallowed by the comment rules. An unpinned skill
+is gh's choice: the repository's latest release tag, or the default branch's
+HEAD if there is none.
 
 Activation parses the whole profile before touching the project, so a bad
 line fails fast with its line number.
@@ -281,6 +287,8 @@ against gh 2.102:
   so it is not a byte-for-byte copy of the original.
 - **Unpinned means latest release.** With no version, it installs from the
   latest tagged release, or from the default branch's HEAD if there is none.
+- **`--pin` resolves a tag, a SHA or a branch.** A `#ref` in the profile is
+  passed through as `--pin <ref>`.
 - **It prompts when it can.** `agent-profile` closes stdin on every call so
   `gh` never stops to ask a question.
 - **The boilerplate is filtered out.** gh prints the same injection banner,

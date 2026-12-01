@@ -32,11 +32,27 @@ def home(tmp: LocalPath) -> LocalPath:
 
 
 @pytest.fixture
-def engine(real_gh: Callable[[str, str, Scope], str]) -> Callable[[str, str, Scope], str]:
+def engine(real_gh: Callable[[str, str, Scope, str | None], str]) -> Callable[[str, str, Scope, str | None], str]:
     return real_gh
 
 
-def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
+def test_pinned_entry_passes_its_ref_to_the_engine(
+    tmp: LocalPath, home: LocalPath, project: LocalPath, real_gh: Callable[[str, str, Scope, str | None], str]
+) -> None:
+    (home / "profiles" / "pinned.profile").write(f"{FIXTURE_REPO}@alpha#v1.2\n")
+    seen: list[str | None] = []
+
+    def spy_install(repo: str, skill: str, scope: Scope, ref: str | None = None) -> str:
+        seen.append(ref)
+        # ref dropped: the sandbox routes gh through --from-local, which gh
+        # refuses to combine with a pin.
+        return real_gh(repo, skill, scope, None)
+
+    apply_profile(Scope.project(project), home, "pinned", spy_install)
+    assert seen == ["v1.2"]
+
+
+def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]) -> None:
     apply_profile(Scope.project(project), home, "ambitious", engine)
     rules = project / ".eca" / "rules"
     assert sorted(p.name for p in rules.list()) == ["scope.md", "tests.md"]
@@ -44,7 +60,7 @@ def test_copies_rules_into_eca_rules(home: LocalPath, project: LocalPath, engine
 
 
 def test_state_records_installed_skills_and_rules(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
     assert activation is not None
@@ -54,7 +70,7 @@ def test_state_records_installed_skills_and_rules(
     assert project_files(project) == sorted([*SKILL_FILES, *RULES, STATE_FILE])
 
 
-def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
+def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]) -> None:
     (project / ".eca" / "rules").mkdir()
     (project / ".eca" / "rules" / "mine.md").write("mine\n")
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
@@ -64,7 +80,7 @@ def test_into_existing_rules_dir(home: LocalPath, project: LocalPath, engine: Ca
 
 
 def test_missing_rules_dir_is_skipped_silently(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     activation = apply_profile(Scope.project(project), home, "norules", engine)
     assert activation is not None
@@ -74,7 +90,7 @@ def test_missing_rules_dir_is_skipped_silently(
 
 
 def test_conflicting_rule_aborts_with_no_partial_copy(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     rules = project / ".eca" / "rules"
     rules.mkdir()
@@ -89,7 +105,7 @@ def test_conflicting_rule_aborts_with_no_partial_copy(
 
 
 def test_broken_symlink_at_a_rule_target_is_a_conflict(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     rules = project / ".eca" / "rules"
     rules.mkdir()
@@ -105,7 +121,7 @@ def test_broken_symlink_at_a_rule_target_is_a_conflict(
     assert project_files(project) == []  # is_file() follows the dangling link, so rglob hides it
 
 
-def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]) -> None:
+def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]) -> None:
     apply_profile(Scope.project(project), home, "norules", engine)
     activation = apply_profile(Scope.project(project), home, "ambitious", engine)
     assert activation is not None
@@ -115,7 +131,7 @@ def test_switches_off_the_active_set_first(home: LocalPath, project: LocalPath, 
 
 
 def test_same_set_returns_none_and_touches_nothing(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], capfd: pytest.CaptureFixture[str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], capfd: pytest.CaptureFixture[str]
 ) -> None:
     save_state(Scope.project(project), ProfileState(profile="ambitious"))
     assert apply_profile(Scope.project(project), home, "ambitious", engine) is None
@@ -124,7 +140,7 @@ def test_same_set_returns_none_and_touches_nothing(
 
 
 def test_invalid_profile_aborts_before_touching_project(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str]
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str]
 ) -> None:
     (home / "profiles" / "ambitious.profile").write("not a source\n")
     with pytest.raises(ConfigError):
@@ -133,7 +149,7 @@ def test_invalid_profile_aborts_before_touching_project(
 
 
 def test_failure_mid_copy_still_records_what_was_copied(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], monkeypatch: pytest.MonkeyPatch
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import agent_profile.apply as apply_mod
 
@@ -157,7 +173,7 @@ def test_failure_mid_copy_still_records_what_was_copied(
 
 
 def test_failing_save_alone_raises_cli_error(
-    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope], str], monkeypatch: pytest.MonkeyPatch
+    home: LocalPath, project: LocalPath, engine: Callable[[str, str, Scope, str | None], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import agent_profile.apply as apply_mod
 
@@ -180,7 +196,7 @@ def test_failing_save_keeps_the_in_flight_error(
     def failing_save(scope: Scope, state: ProfileState) -> None:
         raise OSError("disk full")
 
-    def engine(repo: str, skill: str, scope: Scope) -> str:
+    def engine(repo: str, skill: str, scope: Scope, ref: str | None = None) -> str:
         raise EngineError("boom")
 
     monkeypatch.setattr(apply_mod, "save_state", failing_save)

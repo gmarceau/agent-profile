@@ -41,6 +41,34 @@ def test_unknown_skill_is_an_engine_error(repo: LocalPath) -> None:
         install("anthropics/skills", "no-such-skill-xyz", Scope.project(repo))
 
 
+PIN_SHA = "e4bb5d960d87126ff3b3a8af1a104b7db67560ba"
+"""anthropics/skills default branch's HEAD when this was written; a commit once
+pushed to a public repo keeps resolving."""
+
+
+def test_pinned_install_records_the_sha(repo: LocalPath, capfd: pytest.CaptureFixture[str]) -> None:
+    assert (
+        install("anthropics/skills", "skill-creator", Scope.project(repo), PIN_SHA)
+        == "skill-creator"
+    )
+    text = (repo / ".agents" / "skills" / "skill-creator" / "SKILL.md").read_text()
+    assert re.search(rf"(?m)^\s*github-pinned: {PIN_SHA}$", text)
+    assert re.search(rf"(?m)^\s*github-ref: {PIN_SHA}$", text)
+    # Pinning does not change what reaches the terminal: one verdict per root,
+    # gh's ref-resolution line still dropped as noise.
+    out = capfd.readouterr().out
+    assert len([line for line in out.splitlines() if "Installed skill-creator" in line]) == 2
+    assert not re.search(r"Using ref", out)
+
+
+def test_bogus_pin_is_an_engine_error_naming_the_pinned_source(repo: LocalPath) -> None:
+    with pytest.raises(EngineError) as excinfo:
+        install("anthropics/skills", "skill-creator", Scope.project(repo), "0123456789abc")
+    message = str(excinfo.value)
+    assert "anthropics/skills@skill-creator#0123456789abc" in message
+    assert "failed with exit code 1" in message
+
+
 def test_global_activate_and_off_with_a_fake_home(
     tmp: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:

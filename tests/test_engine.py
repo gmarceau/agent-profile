@@ -32,9 +32,22 @@ def test_targets_agents_through_their_own_dirs() -> None:
 
 def test_commands_are_one_gh_install_per_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()  # drop conftest's --from-local routing
-    assert commands("anthropics/skills", "skill-creator", Scope.project(local.cwd.getpath())) == [
+    assert commands(
+        "anthropics/skills", "skill-creator", Scope.project(local.cwd.getpath())
+    ) == [
         ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--agent", "universal"],
         ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--agent", "claude-code"],
+    ]
+
+
+def test_a_ref_pins_every_agent_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()  # drop conftest's --from-local routing
+    # --pin is what gh resolves (tag, SHA or branch); it goes on both calls.
+    assert commands(
+        "anthropics/skills", "skill-creator", Scope.project(local.cwd.getpath()), "v1.2"
+    ) == [
+        ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--pin", "v1.2", "--agent", "universal"],
+        ["gh", "skill", "install", "anthropics/skills", "skill-creator", "--pin", "v1.2", "--agent", "claude-code"],
     ]
 
 
@@ -115,9 +128,9 @@ def test_pipeline_runs_gh_in_the_scope_root_and_with_its_env(tmp: LocalPath) -> 
 
 
 def test_install_puts_the_skill_in_both_roots(
-    real_gh: Callable[[str, str, Scope], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
+    real_gh: Callable[[str, str, Scope, str | None], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    assert real_gh(FIXTURE_REPO, "alpha", Scope.project(project)) == "alpha"
+    assert real_gh(FIXTURE_REPO, "alpha", Scope.project(project), None) == "alpha"
     out = capfd.readouterr().out
     assert re.findall(r"(?m)^Installed alpha \(from (.*)\) in (\S+)$", out) == [
         (str(FIXTURE_DIR), ".agents/skills"),
@@ -133,10 +146,10 @@ def test_install_puts_the_skill_in_both_roots(
 
 
 def test_unknown_skill_fails_on_the_first_agent_and_names_the_source(
-    real_gh: Callable[[str, str, Scope], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
+    real_gh: Callable[[str, str, Scope, str | None], str], project: LocalPath, capfd: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(EngineError) as excinfo:
-        real_gh(FIXTURE_REPO, "typo", Scope.project(project))
+        real_gh(FIXTURE_REPO, "typo", Scope.project(project), None)
     assert re.fullmatch(
         rf"{FIXTURE_REPO}@typo: gh skill install {re.escape(str(FIXTURE_DIR))} typo "
         r"--from-local --agent universal failed with exit code 1",

@@ -47,12 +47,15 @@ def noise_filter() -> BaseCommand:
     return local["sed"]["-E", *[arg for script in scripts for arg in ("-e", script)]]
 
 
-def commands(repo: str, skill: str, scope: "Scope") -> list[list[str]]:
+def commands(
+    repo: str, skill: str, scope: "Scope", ref: str | None = None
+) -> list[list[str]]:
     """One `gh skill install` argv per agent root; see install."""
     # gh's default scope is project, so it is only spelled out for user.
     extra = ["--scope", "user"] if scope.gh_scope == "user" else []
+    pin = ["--pin", ref] if ref is not None else []
     return [
-        ["gh", "skill", "install", repo, skill, "--agent", agent, *extra]
+        ["gh", "skill", "install", repo, skill, *pin, "--agent", agent, *extra]
         for agent in AGENT_TARGETS
     ]
 
@@ -64,8 +67,12 @@ def pipeline(argv: Sequence[str], scope: "Scope") -> BaseCommand:
     return ((gh < "/dev/null") >= ERROUT) | noise_filter()
 
 
-def install(repo: str, skill: str, scope: "Scope") -> str:
+def install(repo: str, skill: str, scope: "Scope", ref: str | None = None) -> str:
     """Install `skill` from GitHub `repo` into `scope`; return its dir name.
+
+    With a `ref`, every call gets `--pin <ref>`, pinning the skill to that git
+    tag, commit SHA or branch name; without one, gh picks the latest release
+    tag, or the default branch's HEAD if there is none.
 
     Runs `gh skill install` once per agent in AGENT_TARGETS. Project scope runs
     in the project (gh installs at the enclosing git repo's root); home scope
@@ -79,12 +86,13 @@ def install(repo: str, skill: str, scope: "Scope") -> str:
     gh prints them. `& TEE` keeps that output live while handing back the
     retcode; plumbum verifies every pipeline stage, which in practice means it
     raises as soon as gh fails (sed cannot fail: it always exits 0)."""
-    for argv in commands(repo, skill, scope):
+    source = f"{repo}@{skill}#{ref}" if ref is not None else f"{repo}@{skill}"
+    for argv in commands(repo, skill, scope, ref):
         try:
             _retcode, _stdout, _stderr = pipeline(argv, scope) & TEE
         except ProcessExecutionError as e:
             raise EngineError(
-                f"{repo}@{skill}: {' '.join(argv)} failed with exit code {e.retcode}"
+                f"{source}: {' '.join(argv)} failed with exit code {e.retcode}"
             ) from e
         except CommandNotFound as e:
             # The whole pipeline - gh and its noise_filter sed stage alike - is
@@ -93,16 +101,16 @@ def install(repo: str, skill: str, scope: "Scope") -> str:
             # carries the program it looked up, see its processes.py.)
             if e.program == "gh":
                 raise EngineError(
-                    f"{repo}@{skill}: gh not found on PATH; "
+                    f"{source}: gh not found on PATH; "
                     "install the GitHub CLI (a version with `gh skill`)"
                 ) from e
-            raise EngineError(f"{repo}@{skill}: {e.program} not found on PATH") from e
+            raise EngineError(f"{source}: {e.program} not found on PATH") from e
     missing = [
         "/".join(parts) for parts in SKILL_ROOTS if not scope.root.join(*parts, skill).exists()
     ]
     if missing:
         raise EngineError(
-            f"{repo}@{skill} did not install {skill} into {', '.join(missing)} "
+            f"{source} did not install {skill} into {', '.join(missing)} "
             "(gh exited 0)"
         )
     return skill

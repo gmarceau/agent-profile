@@ -54,7 +54,7 @@ def fake_home(tmp: LocalPath) -> Iterator[LocalPath]:
 @pytest.fixture(autouse=True)
 def real_gh(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[str, str, Scope], str]:
+) -> Callable[[str, str, Scope, str | None], str]:
     """Sandbox for every non-live test: the CLI runs the real `install`, with
     FIXTURE_REPO served from FIXTURE_DIR via --from-local (offline, fast). Any
     other repo fails the test instead of reaching the network. Live tests get
@@ -64,13 +64,20 @@ def real_gh(
 
     real_home = os.path.expanduser("~")
 
-    def routed_commands(repo: str, skill: str, scope: Scope) -> list[list[str]]:
+    def routed_commands(
+        repo: str, skill: str, scope: Scope, ref: str | None = None
+    ) -> list[list[str]]:
         assert repo == FIXTURE_REPO, f"sandboxed tests may only use {FIXTURE_REPO}, got {repo}"
         # Home scope must use a fake HOME (the engine hands gh HOME=scope.root).
         assert str(scope.root) != real_home, "sandboxed tests must not install into the real ~"
+        # gh refuses --pin together with --from-local, so no pin reaches its
+        # local here; installs with a ref are exercised live.
+        assert ref is None, (
+            f"cannot pin {ref!r} in the sandbox: gh refuses --pin with --from-local"
+        )
         return [
             [*argv[:3], str(FIXTURE_DIR), skill, "--from-local", *argv[5:]]
-            for argv in real_commands(repo, skill, scope)
+            for argv in real_commands(repo, skill, scope, ref)
         ]
 
     real_commands = engine_module.commands

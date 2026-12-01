@@ -32,12 +32,54 @@ def test_comments_and_blank_lines_are_ignored() -> None:
     ]
 
 
-def test_hash_inside_a_source_is_not_a_comment() -> None:
-    # `owner/repo#dev` must not be read as a comment and silently dropped;
-    # agent-profile does not pass git refs through yet, so it is rejected.
+def test_pinned_source_parses_to_a_ref() -> None:
+    # A `#` glued to the skill names a git ref (tag, SHA or branch), passed to
+    # gh as --pin; the same `#` after whitespace is a comment.
+    (entry,) = parse_profile("demo", "owner/repo@skill#v1.2\n").entries
+    assert entry == ProfileEntry(line=1, repo="owner/repo", skill="skill", ref="v1.2")
+    assert entry.source == "owner/repo@skill#v1.2"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "v1.2",
+        "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",  # a full commit SHA
+        "dev",
+        "1.1.2-rc.1",
+        "wip/dev",
+        ".hidden",
+        "under_score",
+    ],
+)
+def test_ref_charset(ref: str) -> None:
+    (entry,) = parse_profile("demo", f"owner/repo@skill#{ref}\n").entries
+    assert entry.ref == ref
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "owner/repo@skill#",  # empty ref
+        "owner/repo@skill#-v1",  # a leading - would look like a gh flag
+        "owner/repo@skill#v1 junk",  # not a comment (# is glued to the skill)
+        "owner/repo@skill#ac#b",  # a ref cannot contain another #
+        "owner/repo#dev",  # no @skill: rejected, never silently eaten as a comment
+    ],
+)
+def test_bad_ref_forms_are_rejected(bad: str) -> None:
     with pytest.raises(ConfigError) as excinfo:
-        parse_profile("demo", "owner/repo@skill#dev\n")
-    assert "owner/repo@skill#dev" in str(excinfo.value)
+        parse_profile("demo", bad + "\n")
+    message = str(excinfo.value)
+    assert bad.split(maxsplit=1)[0] in message
+    assert "owner/repo@skill" in message
+
+
+def test_hash_after_whitespace_is_still_a_comment() -> None:
+    profile = parse_profile(
+        "demo", "a/b@one#v1  # trailing\n" "c/d@two   # mentions ref syntax like a/b@x#v1\n"
+    )
+    assert [e.source for e in profile.entries] == ["a/b@one#v1", "c/d@two"]
 
 
 def test_entry_model() -> None:
@@ -60,8 +102,6 @@ def test_entry_model() -> None:
         "owner/repo/extra@skill",
         "owner/repo@",
         "owner/repo@a@b",
-        "owner/repo@skill#dev",  # git refs are not supported yet
-        "owner/repo#v1.2@skill-name",
         "owner/repo@skill extra-token",
     ],
 )

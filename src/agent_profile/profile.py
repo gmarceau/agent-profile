@@ -1,8 +1,9 @@
 """Profile definitions: `<home>/profiles/<set>.profile`.
 
-One GitHub `owner/repo@skill` per line. `#` starts a comment at the beginning of a
-line or after whitespace; `owner/repo#dev` is a (rejected) git ref, not a
-comment, so it is never silently dropped.
+One GitHub `owner/repo@skill` per line, optionally pinned to a git ref as
+`owner/repo@skill#ref` (passed to gh as `--pin`). `#` starts a comment at the
+beginning of a line or after whitespace; `owner/repo#dev` (no `@skill`) is
+neither a pin nor a comment, so it is rejected instead of silently dropped.
 """
 
 import re
@@ -14,10 +15,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_profile.errors import ConfigError
 
 _NAME = r"[\w.-]+"
-SOURCE = re.compile(rf"(?P<repo>[A-Za-z0-9][\w.-]*/{_NAME})@(?P<skill>{_NAME})")
-"""GitHub `owner/repo@skill` only: naming the skill lets activation check for
-collisions before installing. No `#ref` / pinned version support yet."""
-EXPECTED = "owner/repo@skill (one GitHub skill per line; git refs like #branch are not supported)"
+_REF = r"[A-Za-z0-9._/][-A-Za-z0-9._/]*"
+"""Charset for a gh --pin ref: [A-Za-z0-9._/-] without a leading '-'."""
+SOURCE = re.compile(
+    rf"(?P<repo>[A-Za-z0-9][\w.-]*/{_NAME})@(?P<skill>{_NAME})(?:#(?P<ref>{_REF}))?"
+)
+"""GitHub `owner/repo@skill`, optionally pinned to a git ref by a `#ref`
+glued onto the skill: naming the skill lets activation check for collisions
+before installing."""
+EXPECTED = "owner/repo@skill or owner/repo@skill#ref (one GitHub skill per line)"
 SET_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _COMMENT = re.compile(r"(^|\s)#.*$")
 
@@ -28,10 +34,14 @@ class ProfileEntry(BaseModel):
     line: int = Field(ge=1)
     repo: str = Field(min_length=1)
     skill: str = Field(min_length=1)
+    ref: str | None = Field(default=None, min_length=1)
+    """Optional git ref pinning the skill, passed to gh as `--pin`; gh resolves
+    a git tag, a commit SHA or a branch name."""
 
     @property
     def source(self) -> str:
-        return f"{self.repo}@{self.skill}"
+        tail = "" if self.ref is None else f"#{self.ref}"
+        return f"{self.repo}@{self.skill}{tail}"
 
 
 class Profile(BaseModel):
@@ -55,7 +65,9 @@ def parse_profile(name: str, text: str, origin: str | None = None) -> Profile:
                 f"{where}: line {number}: unsupported source {source!r}\n"
                 f"  expected {EXPECTED}"
             )
-        entry = ProfileEntry(line=number, repo=match["repo"], skill=match["skill"])
+        entry = ProfileEntry(
+            line=number, repo=match["repo"], skill=match["skill"], ref=match["ref"]
+        )
         if entry.skill in seen:
             # Both would install into the same <root>/<skill> dir.
             raise ConfigError(

@@ -108,7 +108,7 @@ def _check_no_conflicts(
 def _install_skills(
     scope: Scope,
     profile: Profile,
-    install: Callable[[str, str, Scope], str],
+    install: Callable[[str, str, Scope, str | None], str],
     installed: list[str],
 ) -> None:
     """Install the set's entries with `gh skill install`, appending the relative
@@ -118,7 +118,7 @@ def _install_skills(
     for entry in profile.entries:
         copies = [scope.root.join(*parts, entry.skill) for parts in SKILL_ROOTS]
         try:
-            install(entry.repo, entry.skill, scope)
+            install(entry.repo, entry.skill, scope, entry.ref)
         except EngineError as e:
             raise SyncError(
                 f"installing {entry.source!r} (line {entry.line}) failed: {e}\n"
@@ -143,7 +143,7 @@ def _install_rules(
 
 
 def apply_profile(
-    scope: Scope, home: LocalPath, name: str, install: Callable[[str, str, Scope], str]
+    scope: Scope, home: LocalPath, name: str, install: Callable[[str, str, Scope, str | None], str]
 ) -> Activation | None:
     """Activate set `name`, first switching off any other active set.
 
