@@ -137,5 +137,13 @@ def test_rejects_invalid_json(tmp: LocalPath) -> None:
     assert STATE_FILE in str(excinfo.value)
 
 
+def test_state_path_replaced_by_a_directory_raises_state_error(tmp: LocalPath) -> None:
+    (tmp / STATE_FILE).mkdir()
+    with pytest.raises(StateError) as excinfo:
+        load_state(Scope.project(tmp))
+    message = str(excinfo.value)
+    assert "by hand" in message and STATE_FILE in message
+
+
 def test_state_error_is_a_cli_error() -> None:
     assert issubclass(StateError, CLIError)

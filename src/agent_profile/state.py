@@ -48,6 +48,8 @@ def load_state(scope: Scope) -> ProfileState | None:
         data = json.loads(path.read(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise StateError(f"{path}: malformed state file: {e}{cleanup}") from e
+    except OSError as e:
+        raise StateError(f"{path}: unreadable state file: {e}{cleanup}") from e
     version = data.get("version") if isinstance(data, dict) else None
     if version != VERSION:
         raise StateError(
