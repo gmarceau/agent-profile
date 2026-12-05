@@ -482,6 +482,8 @@ def test_update_syncs_then_hands_the_kept_skills_and_flags_to_gh(
         f"updated profile demo in {project}\ninstalled:\n"
         "  .agents/skills/alpha\n  .claude/skills/alpha\n"
         "  .agents/skills/beta\n  .claude/skills/beta\n"
+        "checking 1 skill with gh skill update"
+        " (gh lists the copies in .agents/skills and .claude/skills separately):\n"
     )
     ((scope, skills, flags),) = gh_updates
     assert (scope.root, skills, flags) == (project, ("alpha",), ("--all", "--force"))
@@ -510,6 +512,8 @@ def test_update_dry_run_prints_the_plan_and_asks_gh_for_a_dry_run(
     assert run(project, "update", "--dry-run", "alpha", "beta") == 0
     assert capfd.readouterr().out == (
         "would remove .agents/skills/beta\nwould remove .claude/skills/beta\n"
+        "checking 1 skill with gh skill update"
+        " (gh lists the copies in .agents/skills and .claude/skills separately):\n"
     )
     assert project_files(project) == before
     ((_scope, skills, flags),) = gh_updates
@@ -545,6 +549,8 @@ def test_a_home_scope_update_syncs_in_the_home(
         f"updated profile main in {fake_home}\ninstalled:\n"
         "  .agents/skills/alpha\n  .claude/skills/alpha\n"
         "  .agents/skills/beta\n  .claude/skills/beta\n"
+        "checking 1 skill with gh skill update"
+        " (gh lists the copies in .agents/skills and .claude/skills separately):\n"
     )
     ((scope, skills, flags),) = gh_updates
     assert (scope.root, scope.gh_scope, skills, flags) == (fake_home, "user", ("alpha",), ())

@@ -219,7 +219,9 @@ in your own skill repository).
    (to re-point, change the `#ref`, or `off` and re-activate).
 2. It runs `gh skill update` on the skills it left in place, with the same
    flags: gh compares each skill with its repository and re-downloads the
-   ones that changed. Its interface is gh's own
+   ones that changed. A `checking N skills with gh skill update` line comes
+   first, since gh lists the copy in each skill dir separately (two per
+   skill). Its interface is gh's own
    ([`gh skill update`](https://cli.github.com/manual/gh_skill_update)): it
    asks for confirmation unless `--all`, `--force` re-downloads even
    up-to-date skills, and `--dry-run` only reports. `-g`/`-C` take the place

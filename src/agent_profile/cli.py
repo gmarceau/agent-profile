@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from plumbum import LocalPath, cli, local
 
 from agent_profile.apply import apply_profile, revert_profile
-from agent_profile.engine import install, skill_of
+from agent_profile.engine import SKILL_ROOTS, install, skill_of
 from agent_profile.engine import update as gh_update
 from agent_profile.errors import CLIError
 from agent_profile.scope import Scope, profile_home, project_root
@@ -143,6 +143,15 @@ class Update(cli.Application):
         if not result.keep:
             return 0
         flags = [("--all", self.all), ("--dry-run", self.dry_run), ("--force", self.force)]
+        # gh lists each installed copy on its own, one per skill dir; say so up
+        # front so its counts read right. Flushed: gh writes to the terminal directly.
+        count = len(result.keep)
+        roots = " and ".join("/".join(parts) for parts in SKILL_ROOTS)
+        print(
+            f"checking {count} skill{'' if count == 1 else 's'} with gh skill update"
+            f" (gh lists the copies in {roots} separately):",
+            flush=True,
+        )
         return gh_update(scope, result.keep, tuple(flag for flag, on in flags if on))
 
 
